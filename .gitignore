@@ -1,25 +1,20 @@
-# Segredos locais (nunca versionar)
-projectivy-bridge.pass
+FireHomeManager-work/
+FireHomeManager-Dependencies/
+ProjectivyBridge-Dependencias/
+DEPENDENCIAS/
+SAIDA/
+*.apk
+*.aab
+*.dex
+*.class
+*.part
 *.keystore
 *.jks
 *.p12
 *.pfx
-
-# Build e dependências
-ProjectivyBridge-work/
-ProjectivyBridge-Dependencias/
-DEPENDENCIAS/
-SAIDA/
-
-# Saídas, caches e temporários locais
-*.apk
-*.log
-*.tmp
-*.part
-*.bak
-Thumbs.db
-.DS_Store
-.vscode/
+*.pass
+FHM-migration-backup-*.json
 .idea/
-.gradle/
-build/
+.vscode/
+.DS_Store
+Thumbs.db
