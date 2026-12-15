@@ -1,0 +1,30 @@
+name: Publicar APK 4.0.0 da execução 14
+on:
+  push:
+    branches: [publish/fire-home-4.0.0-build-14]
+    paths: [.github/workflows/publish-14.yml]
+permissions:
+  actions: read
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Conferir pacote e publicar pré-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: FabioTrace/ProjectivyBridge
+        run: |
+          set -euo pipefail
+          tag=v4.0.0-build.14
+          target=ebaffa6b3c74a60bb1ed2d38d38f1a312dab045ffe1d06c3206e9f2b5793d21f
+          gh api repos/$GH_REPO/actions/artifacts/16839397488/zip > install.zip
+          echo 'c1fe48278020c80506e0528a0afb938068a3774f162c856da115e5b98a94e89a  install.zip' | sha256sum -c -
+          apk=FireHomeBridge-4.0.0.apk
+          unzip -p install.zip FireHomeBridge.apk > "$apk"
+          hash=$(unzip -p install.zip SHA256.txt | tr -d '\r\n')
+          [[ "$hash" =~ ^[0-9a-f]{64}$ ]]
+          echo "$hash  $apk" > SHA256.txt
+          sha256sum -c SHA256.txt
+          gh release create "$tag" "$apk" SHA256.txt --target "$target" --prerelease --title 'Fire Home Bridge 4.0.0 · Teste 14' --notes 'Baixe FireHomeBridge-4.0.0.apk para testar no Fire TV. APK assinado da execução 14. Validação no aparelho pendente. O arquivo SHA256.txt permite conferir o download.'
