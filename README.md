@@ -26,3 +26,6 @@ A versão 4.0.0 usa uma identidade Android própria. Ela é instalada como um ap
 O repositório continua chamado ProjectivyBridge para não quebrar seu endereço Git. A marca do aplicativo é Fire Home Bridge.
 
 **Limitação conhecida:** compilação e testes automatizados não comprovam o comportamento do botão HOME em hardware Fire TV. A ausência de piscada da interface Amazon, latência e compatibilidade ampla ainda exigem teste físico nos modelos e versões de Fire OS correspondentes.
+
+
+Recuperação da fonte em andamento: nenhuma compilação será publicada antes da validação integral do pacote-fonte.
