@@ -1,31 +1,33 @@
 # Fire Home Bridge
 
-Aplicativo auxiliar independente para Amazon Fire TV: gerenciamento de launchers, tratamento do botão HOME, diagnóstico e manutenção de memória.
+Aplicativo auxiliar independente para Amazon Fire TV: catálogo e configuração de launchers, tratamento do botão HOME, diagnóstico e manutenção seletiva de memória.
 
 **Versão:** 4.0.0  
 **Nome exibido:** Fire Home Bridge  
-**Application ID:** com.firehome.manager  
-**Ícone:** preservado da versão-fonte aprovada.  
-**Branch de validação:** migration/fire-home-manager-4.0.0
+**Application ID:** `com.firehome.manager`  
+**Compatibilidade declarada:** Android API 25 ou superior
 
-## Compilação e pacote
+## Gerar e baixar o APK
 
-A compilação é feita no GitHub Actions, em runner Windows. O workflow remonta o pacote-fonte, valida seu SHA-256, aplica a identidade Android independente com applicationId com.firehome.manager, executa os testes Java e de migração, compila e confere a assinatura do APK.
+**Toda a compilação acontece no GitHub Actions.** Não é necessário instalar Java, Android SDK, baixar dependências ou compilar no PC.
 
-1. Abra Actions.
-2. Selecione Fire Home Bridge — validação e APK.
-3. Execute Run workflow na branch de validação.
-4. Baixe o artefato FireHomeBridge-4.0.0-Install quando todos os trabalhos terminarem com sucesso.
+1. Abra a aba **Actions** deste repositório.
+2. Selecione **Fire Home Bridge — build e APK** na branch `migration/fire-home-manager-4.0.0`.
+3. Abra a execução mais recente e aguarde os trabalhos terminarem com sucesso.
+4. Em **Artifacts**, baixe `FireHomeBridge-4.0.0-Install`. O pacote contém o APK pronto, SHA-256, instalador e instruções.
 
-O pacote de instalação reúne o APK, SHA-256, instalador, reversão e instruções. A keystore original é usada para assinar a nova identidade; a chave privada não é incluída no artefato.
+O workflow recompõe a fonte, confere seu SHA-256, executa os sete testes Java, prepara a keystore original apenas no runner, compila, assina e verifica o APK. A chave privada não é incluída no repositório nem no artefato. O segredo da keystore e a senha permanecem nas configurações de Secrets do GitHub.
 
-## Migração
+## Identidade e migração
 
-A versão 4.0.0 usa uma identidade Android própria. Ela é instalada como um aplicativo novo; permissões e configurações precisam ser configuradas novamente. Não remova o mecanismo anterior até concluir os testes reais no Fire TV. O instalador deve preservar as configurações globais necessárias e preparar uma reversão.
+A versão 4.0.0 usa uma identidade Android própria: `com.firehome.manager`. É instalada como um aplicativo novo; não substitui `tv.dumbtv.home`. As permissões ADB e o serviço de Acessibilidade precisam ser configurados novamente. Não remova o aplicativo antigo antes de validar a nova versão no Fire TV.
 
-O repositório continua chamado ProjectivyBridge para não quebrar seu endereço Git. A marca do aplicativo é Fire Home Bridge.
+O repositório mantém o nome ProjectivyBridge para preservar o endereço Git. A marca do aplicativo é Fire Home Bridge.
 
-**Limitação conhecida:** compilação e testes automatizados não comprovam o comportamento do botão HOME em hardware Fire TV. A ausência de piscada da interface Amazon, latência e compatibilidade ampla ainda exigem teste físico nos modelos e versões de Fire OS correspondentes.
+## Limites conhecidos
 
+A compilação e os testes automatizados não comprovam o comportamento do botão HOME no hardware. O Fire OS pode mostrar a interface Amazon antes do redirecionamento; não há garantia de ausência absoluta de quadros Amazon em todos os firmwares. Latência, inicialização, permissões e comportamento físico precisam ser verificados no aparelho, idealmente com captura HDMI.
 
-Recuperação da fonte em andamento: nenhuma compilação será publicada antes da validação integral do pacote-fonte.
+## Assinatura
+
+O APK deve ser assinado com a keystore original, alias `projectivybridge`, cuja impressão digital de referência está em `CERTIFICADO-REFERENCIA-SHA256.txt`. Se a chave original não estiver configurada nos Secrets do GitHub, o workflow interrompe a execução sem gerar um APK com uma assinatura substituta.
