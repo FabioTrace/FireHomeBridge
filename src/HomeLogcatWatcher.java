@@ -185,7 +185,7 @@ final class HomeLogcatWatcher {
 
     private static void updateStatus(Context app, String value) {
         try {
-            app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString("watcher_status", value).apply();
+            app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).edit().putString("watcher_status", value).apply();
             Intent status = new Intent(ACTION_STATUS).setPackage(app.getPackageName());
             status.putExtra("status", value);
             app.sendBroadcast(status, INTERNAL_PERMISSION);
