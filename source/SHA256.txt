@@ -1,1 +1,1 @@
-07cc7f196229b63c6373f6f534e789bf2d9db5faf2b199b178ea8714fa1a93c4  FireHomeManager-PC-4.0.0.tar.xz
+bb9292f0a0ec56118187be4a2453bea1ab9e96095c1c95cda3a6f5b2c9c3cd34  FireHomeBridge-PC-4.0.0.tar.xz
