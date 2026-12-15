@@ -27,10 +27,24 @@ jobs:
     timeout-minutes: 60
 
     steps:
-      - name: Obter a branch
-        uses: actions/checkout@v4
-        with:
-          persist-credentials: false
+      - name: Obter a branch (repositório Git SHA-256)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git init --object-format=sha256 .
+          if ($LASTEXITCODE -ne 0) { throw 'Não foi possível inicializar Git SHA-256.' }
+          git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
+          if ($LASTEXITCODE -ne 0) { throw 'Não foi possível configurar o repositório remoto.' }
+          $branchRef = "refs/heads/$env:GITHUB_REF_NAME"
+          $trackingRef = "refs/remotes/origin/$env:GITHUB_REF_NAME"
+          git fetch --depth=1 --no-tags origin ($branchRef + ':' + $trackingRef)
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao baixar a branch SHA-256.' }
+          git checkout --detach $trackingRef
+          if ($LASTEXITCODE -ne 0) { throw 'Falha ao selecionar a revisão baixada.' }
+          $actual = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) {
+            throw "Revisão divergente. Esperado $env:GITHUB_SHA; obtido $actual."
+          }
 
       - name: Preparar Java 17
         uses: actions/setup-java@v4
