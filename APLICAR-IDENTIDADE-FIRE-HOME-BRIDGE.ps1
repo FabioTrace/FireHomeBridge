@@ -24,12 +24,13 @@ Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object {$extensions -con
   $changed++
  }
 }
-foreach($pair in @(
- @('src\com\fabiotrace\firehomemanager','src\com\firehome\manager'),
- @('tests\com\fabiotrace\firehomemanager','tests\com\firehome\manager')
-)){
- $old=Join-Path $root $pair[0]
- $new=Join-Path $root $pair[1]
+$moves=@{
+ 'src\com\fabiotrace\firehomemanager'='src\com\firehome\manager'
+ 'tests\com\fabiotrace\firehomemanager'='tests\com\firehome\manager'
+}
+foreach($oldRelative in $moves.Keys){
+ $old=Join-Path $root $oldRelative
+ $new=Join-Path $root $moves[$oldRelative]
  if(Test-Path -LiteralPath $old){
   New-Item -ItemType Directory -Force -Path (Split-Path -Parent $new) | Out-Null
   if(Test-Path -LiteralPath $new){throw "Destino de pacote já existe: $new"}
