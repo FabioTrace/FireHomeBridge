@@ -1,29 +1,35 @@
-name: Fire Home Manager — validação e APK
-run-name: Fire Home Manager ${{ github.ref_name }} · build ${{ github.run_number }}
+name: Fire Home Bridge — validação e APK
+run-name: Fire Home Bridge ${{ github.ref_name }} · build ${{ github.run_number }}
 on:
   push:
     branches: [main, migration/fire-home-manager-4.0.0]
-    paths: ['source/SHA256.txt']
+    paths:
+      - 'source/SHA256.txt'
+      - 'source/chunks/**'
+      - 'MATERIALIZAR-FONTE-CI.ps1'
+      - 'APLICAR-IDENTIDADE-FIRE-HOME-BRIDGE.ps1'
+      - 'README.md'
+      - '.github/workflows/fire-home-manager.yml'
   workflow_dispatch:
 permissions:
   contents: write
 concurrency:
-  group: fire-home-manager-${{ github.ref }}
+  group: fire-home-bridge-${{ github.ref }}
   cancel-in-progress: true
 jobs:
   verify:
-    name: Testes e contratos
+    name: Integridade, identidade e testes
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v7.0.1
         with: {persist-credentials: false}
       - id: source
-        name: Remontar e conferir a fonte
+        name: Remontar, conferir SHA-256 e aplicar identidade
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\MATERIALIZAR-FONTE-CI.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'FHM-verify')
+          & .\MATERIALIZAR-FONTE-CI.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'FHB-verify')
           if (-not $?) { throw 'Falha na montagem da fonte.' }
       - uses: actions/setup-java@v6.2.0
         with:
@@ -34,29 +40,29 @@ jobs:
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = Join-Path $env:RUNNER_TEMP 'fhm-tests'
+          $out = Join-Path $env:RUNNER_TEMP 'fhb-tests'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           $src = @(
-            'src/com/fabiotrace/firehomemanager/HomeLaunchPolicy.java',
-            'src/com/fabiotrace/firehomemanager/HomeRequestGate.java',
-            'src/com/fabiotrace/firehomemanager/HomeLogParser.java',
-            'src/com/fabiotrace/firehomemanager/AlarmConfig.java',
-            'src/com/fabiotrace/firehomemanager/LauncherCatalog.java',
-            'src/com/fabiotrace/firehomemanager/RamCleanupPolicy.java',
-            'src/com/fabiotrace/firehomemanager/ProductIdentity.java',
-            'tests/com/fabiotrace/firehomemanager/HomeLaunchPolicyTest.java',
-            'tests/com/fabiotrace/firehomemanager/HomeRequestGateTest.java',
-            'tests/com/fabiotrace/firehomemanager/HomeLogParserTest.java',
-            'tests/com/fabiotrace/firehomemanager/AlarmConfigTest.java',
-            'tests/com/fabiotrace/firehomemanager/LauncherCatalogTest.java',
-            'tests/com/fabiotrace/firehomemanager/RamCleanupPolicyTest.java',
-            'tests/com/fabiotrace/firehomemanager/ProductIdentityTest.java'
+            'src/com/firehome/manager/HomeLaunchPolicy.java',
+            'src/com/firehome/manager/HomeRequestGate.java',
+            'src/com/firehome/manager/HomeLogParser.java',
+            'src/com/firehome/manager/AlarmConfig.java',
+            'src/com/firehome/manager/LauncherCatalog.java',
+            'src/com/firehome/manager/RamCleanupPolicy.java',
+            'src/com/firehome/manager/ProductIdentity.java',
+            'tests/com/firehome/manager/HomeLaunchPolicyTest.java',
+            'tests/com/firehome/manager/HomeRequestGateTest.java',
+            'tests/com/firehome/manager/HomeLogParserTest.java',
+            'tests/com/firehome/manager/AlarmConfigTest.java',
+            'tests/com/firehome/manager/LauncherCatalogTest.java',
+            'tests/com/firehome/manager/RamCleanupPolicyTest.java',
+            'tests/com/firehome/manager/ProductIdentityTest.java'
           )
           foreach ($f in $src) { if (-not (Test-Path -LiteralPath $f)) { throw "Fonte/teste ausente: $f" } }
           & javac --release 8 -Xlint:-options -encoding UTF-8 -d $out $src
           if ($LASTEXITCODE -ne 0) { throw 'javac falhou.' }
           foreach ($t in @('HomeLaunchPolicyTest','HomeRequestGateTest','HomeLogParserTest','AlarmConfigTest','LauncherCatalogTest','RamCleanupPolicyTest','ProductIdentityTest')) {
-            & java -cp $out "com.fabiotrace.firehomemanager.$t"
+            & java -cp $out "com.firehome.manager.$t"
             if ($LASTEXITCODE -ne 0) { throw "Teste falhou: $t" }
           }
       - name: Validar migração, XML, manifesto e sintaxe PowerShell
@@ -71,19 +77,20 @@ jobs:
             $x.Load($_.FullName)
           }
           [xml]$m = Get-Content -LiteralPath 'AndroidManifest.xml' -Raw
-          $id = Get-Content -LiteralPath 'src/com/fabiotrace/firehomemanager/ProductIdentity.java' -Raw
+          $id = Get-Content -LiteralPath 'src/com/firehome/manager/ProductIdentity.java' -Raw
           $pkg = [regex]::Match($id,'ANDROID_APPLICATION_ID\s*=\s*"([^"]+)"')
-          if (-not $pkg.Success -or $m.manifest.package -ne $pkg.Groups[1].Value) { throw 'applicationId inconsistente.' }
-          if ($m.manifest.application.provider.authorities -ne 'com.fabiotrace.firehomemanager.apkprovider') { throw 'Authority incorreta.' }
+          if (-not $pkg.Success -or $pkg.Groups[1].Value -ne 'com.firehome.manager' -or $m.manifest.package -ne 'com.firehome.manager') { throw 'applicationId inconsistente.' }
+          if ($m.manifest.application.provider.authorities -ne 'com.firehome.manager.apkprovider') { throw 'Authority incorreta.' }
           $java = (Get-ChildItem -Path 'src' -Recurse -Filter '*.java' | ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw }) -join [Environment]::NewLine
-          if ($java -match 'tv\.dumbtv\.home|\bLauncherBridge\b|isValidBridgeTarget|homeBridgeStateValue|settingsBridgeStateValue|latestBridgeCpuPercent') { throw 'Identidade ou símbolo antigo no código de execução.' }
-          foreach ($f in @('BUILD-APK.ps1','INSTALAR-FIRE-HOME-MANAGER.ps1','REVERTER-MIGRACAO.ps1','CONFIGURAR-ASSINATURA-GITHUB.ps1','tests/Migration-Contract.Tests.ps1')) {
+          if ($java -match 'com\.fabiotrace\.firehomemanager|Fire Home Manager|tv\.dumbtv\.home|\bLauncherBridge\b|isValidBridgeTarget|homeBridgeStateValue|settingsBridgeStateValue|latestBridgeCpuPercent') { throw 'Identidade antiga ou símbolo legado no código de execução.' }
+          foreach ($f in @('BUILD-APK.ps1','INSTALAR-FIRE-HOME-BRIDGE.ps1','REVERTER-MIGRACAO.ps1','CONFIGURAR-ASSINATURA-GITHUB.ps1','tests/Migration-Contract.Tests.ps1')) {
+            if (-not (Test-Path -LiteralPath $f)) { throw "Arquivo ausente: $f" }
             $tokens = $null; $errors = $null
             [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path -LiteralPath $f).Path,[ref]$tokens,[ref]$errors) | Out-Null
             if ($errors.Count) { throw "Sintaxe inválida em $f." }
           }
   build:
-    name: Compilar e assinar APK
+    name: Compilar, assinar e validar APK
     needs: verify
     runs-on: windows-latest
     timeout-minutes: 60
@@ -91,11 +98,11 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with: {persist-credentials: false}
       - id: source
-        name: Remontar e conferir a fonte
+        name: Remontar, conferir SHA-256 e aplicar identidade
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          & .\MATERIALIZAR-FONTE-CI.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'FHM-build')
+          & .\MATERIALIZAR-FONTE-CI.ps1 -Destination (Join-Path $env:RUNNER_TEMP 'FHB-build')
           if (-not $?) { throw 'Falha na montagem da fonte.' }
       - uses: actions/setup-java@v6.2.0
         with:
@@ -107,20 +114,20 @@ jobs:
           packages: 'platforms;android-36 build-tools;36.0.0'
           accept-android-sdk-licenses: true
       - id: app
-        name: Registrar versão e carregar keystore original
+        name: Ler versão e carregar keystore original
         working-directory: ${{ steps.source.outputs.source_root }}
         shell: powershell
         env:
           KEYSTORE_B64: ${{ secrets.FIRE_HOME_MANAGER_KEYSTORE_BASE64 || secrets.PROJECTIVY_BRIDGE_KEYSTORE_BASE64 }}
         run: |
           $ErrorActionPreference = 'Stop'
-          $id = Get-Content -LiteralPath 'src/com/fabiotrace/firehomemanager/ProductIdentity.java' -Raw
+          $id = Get-Content -LiteralPath 'src/com/firehome/manager/ProductIdentity.java' -Raw
           $v = [regex]::Match($id,'VERSION_NAME\s*=\s*"([^"]+)"')
           $c = [regex]::Match($id,'VERSION_CODE\s*=\s*(\d+)')
           if (-not $v.Success -or -not $c.Success) { throw 'ProductIdentity sem versão.' }
           [IO.File]::AppendAllText($env:GITHUB_OUTPUT,"version=$($v.Groups[1].Value)$([Environment]::NewLine)version_code=$($c.Groups[1].Value)$([Environment]::NewLine)")
           if ([string]::IsNullOrWhiteSpace($env:KEYSTORE_B64)) { throw 'Segredo da keystore original ausente.' }
-          $key = Join-Path $PWD 'FireHomeManager-work\tools\fire-home-manager.keystore'
+          $key = Join-Path $PWD 'FireHomeBridge-work\tools\fire-home-bridge.keystore'
           New-Item -ItemType Directory -Force -Path (Split-Path -Parent $key) | Out-Null
           $bytes = $null
           try {
@@ -139,16 +146,16 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           if ([string]::IsNullOrWhiteSpace($env:FHM_KEYSTORE_PASS)) { throw 'Senha da keystore original ausente.' }
-          $deps = Join-Path $env:RUNNER_TEMP 'FireHomeManager-Dependencies'
+          $deps = Join-Path $env:RUNNER_TEMP 'FireHomeBridge-Dependencies'
           & .\BUILD-APK.ps1 -DependencyRoot $deps
           if (-not $?) { throw 'BUILD-APK.ps1 falhou.' }
           if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "Código de saída: $LASTEXITCODE" }
-      - name: Conferir APK e SHA-256
+      - name: Conferir applicationId, assinatura e SHA-256
         working-directory: ${{ steps.source.outputs.source_root }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $apk = Join-Path $PWD 'SAIDA\FireHomeManager.apk'
+          $apk = Join-Path $PWD 'SAIDA\FireHomeBridge.apk'
           $hashFile = Join-Path $PWD 'SAIDA\SHA256.txt'
           if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) { throw 'APK ausente.' }
           $actual = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -157,39 +164,48 @@ jobs:
           if ((Get-Item -LiteralPath $apk).Length -lt 50000) { throw 'APK muito pequeno.' }
           $aapt = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\aapt.exe'
           $badging = (& $aapt dump badging $apk) -join [Environment]::NewLine
-          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com\.fabiotrace\.firehomemanager'") { throw 'applicationId incorreto no APK.' }
-          if ($badging -notmatch "application-label:'Fire Home Manager'") { throw 'Nome do app incorreto no APK.' }
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='com\.firehome\.manager'") { throw 'applicationId incorreto no APK.' }
+          if ($badging -notmatch "application-label:'Fire Home Bridge'") { throw 'Nome do app incorreto no APK.' }
+          $apksigner = Join-Path $env:ANDROID_HOME 'build-tools\36.0.0\apksigner.bat'
+          & $apksigner verify --verbose --print-certs $apk
+          if ($LASTEXITCODE -ne 0) { throw 'Assinatura APK inválida.' }
           Write-Host "APK SHA-256: $actual"
       - name: Preparar artefato de instalação
         working-directory: ${{ steps.source.outputs.source_root }}
         shell: powershell
         run: |
           $ErrorActionPreference = 'Stop'
-          $out = Join-Path $env:RUNNER_TEMP 'FireHomeManager-Install'
+          $out = Join-Path $env:RUNNER_TEMP 'FireHomeBridge-Install'
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          foreach ($f in @('SAIDA\FireHomeManager.apk','SAIDA\SHA256.txt','INSTALAR-FIRE-HOME-MANAGER.ps1','REVERTER-MIGRACAO.ps1','LEIA-ME.txt','README.md')) {
+          foreach ($f in @('SAIDA\FireHomeBridge.apk','SAIDA\SHA256.txt','INSTALAR-FIRE-HOME-BRIDGE.ps1','REVERTER-MIGRACAO.ps1','LEIA-ME.txt','README.md')) {
             if (-not (Test-Path -LiteralPath $f -PathType Leaf)) { throw "Arquivo ausente: $f" }
             Copy-Item -LiteralPath $f -Destination $out -Force
           }
       - uses: actions/upload-artifact@v4
         with:
-          name: FireHomeManager-${{ steps.app.outputs.version }}-Install
-          path: ${{ runner.temp }}/FireHomeManager-Install/*
+          name: FireHomeBridge-${{ steps.app.outputs.version }}-Install
+          path: ${{ runner.temp }}/FireHomeBridge-Install/*
           if-no-files-found: error
           retention-days: 30
+      - name: Limpar keystore do runner
+        if: always()
+        shell: powershell
+        run: |
+          Remove-Item -LiteralPath "$env:GITHUB_WORKSPACE\FireHomeBridge-work\tools\fire-home-bridge.keystore" -Force -ErrorAction SilentlyContinue
+          Get-ChildItem -LiteralPath "$env:RUNNER_TEMP" -Filter '*.keystore' -Recurse -File -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
       - name: Pré-release somente em main
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{ steps.app.outputs.version }}-build.${{ github.run_number }}
           target_commitish: ${{ github.sha }}
-          name: Fire Home Manager ${{ steps.app.outputs.version }} build ${{ github.run_number }}
+          name: Fire Home Bridge ${{ steps.app.outputs.version }} build ${{ github.run_number }}
           body: |
             Compilado e assinado no GitHub Actions.
-            Testes Java, contratos de migração, manifesto, APK e SHA-256 validados.
+            SHA-256 do pacote-fonte e do APK verificados; testes Java, contratos de migração, manifesto e assinatura validados.
             Teste físico de HOME/HDMI no Fire TV permanece necessário.
           files: |
-            ${{ steps.source.outputs.source_root }}/SAIDA/FireHomeManager.apk
+            ${{ steps.source.outputs.source_root }}/SAIDA/FireHomeBridge.apk
             ${{ steps.source.outputs.source_root }}/SAIDA/SHA256.txt
           draft: false
           prerelease: true
