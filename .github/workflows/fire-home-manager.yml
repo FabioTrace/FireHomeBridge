@@ -1,153 +1,81 @@
-name: Fire Home Bridge — build e APK
-run-name: Fire Home Bridge 4.0.0 · build ${{ github.run_number }}
-
+name: Fire Home Bridge 4.0.0
 on:
   push:
-    branches:
-      - migration/fire-home-manager-4.0.0
-    paths:
-      - 'source/SHA256.txt'
-      - 'source/chunks/**'
-      - 'MATERIALIZAR-FONTE-CI.ps1'
-      - '.github/workflows/fire-home-manager.yml'
-      - 'README.md'
+    branches: [migration/fire-home-manager-4.0.0]
   workflow_dispatch:
-
 permissions:
   contents: read
-
-concurrency:
-  group: fire-home-bridge-4-0
-  cancel-in-progress: true
-
 jobs:
-  build:
-    name: Testar, compilar e assinar APK
+  android:
+    if: github.ref == 'refs/heads/migration/fire-home-manager-4.0.0'
     runs-on: windows-latest
-    timeout-minutes: 60
-
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: pwsh
     steps:
-      - name: Obter a branch (repositório Git SHA-256)
-        shell: powershell
+      - name: Obter a revisão exata do repositório SHA-256
         run: |
-          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
           git init --object-format=sha256 .
-          if ($LASTEXITCODE -ne 0) { throw 'Não foi possível inicializar Git SHA-256.' }
           git remote add origin "https://github.com/$env:GITHUB_REPOSITORY.git"
-          if ($LASTEXITCODE -ne 0) { throw 'Não foi possível configurar o repositório remoto.' }
-          $branchRef = "refs/heads/$env:GITHUB_REF_NAME"
-          $trackingRef = "refs/remotes/origin/$env:GITHUB_REF_NAME"
-          git fetch --depth=1 --no-tags origin ($branchRef + ':' + $trackingRef)
-          if ($LASTEXITCODE -ne 0) { throw 'Falha ao baixar a branch SHA-256.' }
-          git checkout --detach $trackingRef
-          if ($LASTEXITCODE -ne 0) { throw 'Falha ao selecionar a revisão baixada.' }
-          $actual = (git rev-parse HEAD).Trim()
-          if ($LASTEXITCODE -ne 0 -or $actual -ne $env:GITHUB_SHA) {
-            throw "Revisão divergente. Esperado $env:GITHUB_SHA; obtido $actual."
+          git fetch --no-tags --depth=1 origin $env:GITHUB_SHA
+          git checkout --detach FETCH_HEAD
+      - name: Conferir fontes e revisão
+        run: |
+          if ((git rev-parse HEAD) -ne $env:GITHUB_SHA) { throw 'Commit incorreto' }
+          foreach ($entry in (Get-Content -LiteralPath 'FONTES.sha256')) {
+            if ($entry -notmatch '^([a-f0-9]{64})  (.+)$') { throw 'Índice inválido' }
+            $path = $Matches[2]
+            if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -ne $Matches[1]) { throw "Arquivo alterado $path" }
           }
-
-      - name: Preparar Java 17
-        uses: actions/setup-java@v4
+          if (@(Get-ChildItem tests -Filter '*Test.java').Count -ne 7) { throw 'Esperados sete testes' }
+      - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
-
-      - name: Remontar e validar a fonte 4.0.0
-        id: source
-        shell: powershell
+      - name: Preparar SDK 36, executar sete testes e compilar
         run: |
-          $ErrorActionPreference = 'Stop'
-          $destination = Join-Path $env:RUNNER_TEMP 'FireHomeBridge-Source'
-          & .\MATERIALIZAR-FONTE-CI.ps1 -Destination $destination
-          if (-not $?) { throw 'Falha ao remontar/validar a fonte 4.0.0.' }
-
-      - name: Preparar keystore original no runner
-        shell: powershell
+          & .\GERAR-APK.ps1 -UnsignedOnly -DependencyRoot "$env:RUNNER_TEMP\deps"
+          if (-not (Test-Path 'FireHomeBridge-work\aligned.apk')) { throw 'APK alinhado ausente' }
+          $tools = "$env:ANDROID_HOME\build-tools\36.0.0"
+          "FHB_TOOLS=$tools" >> $env:GITHUB_ENV
+          $info = & "$tools\aapt2.exe" dump badging FireHomeBridge-work\aligned.apk
+          if ($LASTEXITCODE -ne 0 -or ($info -join " ") -notmatch "package: name='com\.firehome\.manager' versionCode='43' versionName='4\.0\.0'") { throw 'Identidade incorreta' }
+      - name: Assinar com a chave original
         env:
-          KEYSTORE_B64: ${{ secrets.PROJECTIVY_BRIDGE_KEYSTORE_BASE64 }}
-          FHB_SOURCE_ROOT: ${{ steps.source.outputs.source_root }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:KEYSTORE_B64)) {
-            throw 'Secret PROJECTIVY_BRIDGE_KEYSTORE_BASE64 ausente nas configurações do repositório.'
-          }
-          try { $bytes = [Convert]::FromBase64String($env:KEYSTORE_B64) }
-          catch { throw 'O secret da keystore não contém Base64 válido.' }
-          if ($bytes.Length -lt 512) { throw 'A keystore recebida está vazia ou truncada.' }
-          $key = Join-Path $env:FHB_SOURCE_ROOT 'FireHomeBridge-work\tools\projectivy-bridge.keystore'
-          New-Item -ItemType Directory -Force -Path (Split-Path -Parent $key) | Out-Null
-          [IO.File]::WriteAllBytes($key, $bytes)
-          [Array]::Clear($bytes, 0, $bytes.Length)
-          Remove-Item Env:KEYSTORE_B64 -ErrorAction SilentlyContinue
-          Write-Host 'Keystore original preparada apenas no runner temporário.'
-
-      - name: Executar testes, compilar e assinar APK
-        shell: powershell
-        working-directory: ${{ steps.source.outputs.source_root }}
-        env:
+          KEY_B64: ${{ secrets.PROJECTIVY_BRIDGE_KEYSTORE_BASE64 }}
           PB_KEYSTORE_PASS: ${{ secrets.PB_KEYSTORE_PASS }}
         run: |
-          $ErrorActionPreference = 'Stop'
-          if ([string]::IsNullOrWhiteSpace($env:PB_KEYSTORE_PASS)) {
-            throw 'Secret PB_KEYSTORE_PASS ausente nas configurações do repositório.'
+          if (!$env:KEY_B64 -or !$env:PB_KEYSTORE_PASS) { throw 'Configure os dois segredos de assinatura no GitHub.' }
+          $key = "$env:RUNNER_TEMP\original.keystore"
+          try {
+            [IO.File]::WriteAllBytes($key,[Convert]::FromBase64String($env:KEY_B64))
+            Remove-Item Env:KEY_B64
+            & java -cp "$env:FHB_TOOLS\lib\apksigner.jar" com.android.apksigner.ApkSignerTool sign --ks $key --ks-key-alias projectivybridge --ks-pass env:PB_KEYSTORE_PASS --key-pass env:PB_KEYSTORE_PASS --out SAIDA\FireHomeBridge.apk FireHomeBridge-work\aligned.apk
+            if ($LASTEXITCODE -ne 0) { throw 'Assinatura falhou' }
+          } finally {
+            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
+            Remove-Item Env:PB_KEYSTORE_PASS -ErrorAction SilentlyContinue
           }
-          $dependencies = Join-Path $env:RUNNER_TEMP 'FireHomeBridge-Dependencies'
-          & .\GERAR-APK.ps1 -DependencyRoot $dependencies
-          if (-not $?) { throw 'O gerador 4.0.0 falhou. Consulte o log completo acima.' }
-          if ($LASTEXITCODE -and $LASTEXITCODE -ne 0) { throw "O gerador retornou código $LASTEXITCODE." }
-
-      - name: Conferir APK e SHA-256
-        shell: powershell
-        working-directory: ${{ steps.source.outputs.source_root }}
+      - name: Validar certificado, verificar SHA-256 e montar instalador
         run: |
-          $ErrorActionPreference = 'Stop'
-          $apk = Join-Path $PWD 'SAIDA\FireHomeBridge.apk'
-          $hashFile = Join-Path $PWD 'SAIDA\SHA256.txt'
-          if (-not (Test-Path -LiteralPath $apk -PathType Leaf)) { throw 'APK final não encontrado.' }
-          if (-not (Test-Path -LiteralPath $hashFile -PathType Leaf)) { throw 'SHA256.txt não encontrado.' }
-          if ((Get-Item -LiteralPath $apk).Length -lt 50000) { throw 'O APK gerado é menor que o mínimo esperado.' }
-          $actual = (Get-FileHash -LiteralPath $apk -Algorithm SHA256).Hash.ToLowerInvariant()
-          $expected = (Get-Content -LiteralPath $hashFile -Raw).Trim().ToLowerInvariant()
-          if ($actual -ne $expected) { throw "SHA-256 do APK divergente: $actual" }
-          Write-Host "APK Fire Home Bridge 4.0.0 validado. SHA-256: $actual"
-
-      - name: Montar pacote de instalação
-        shell: powershell
-        working-directory: ${{ steps.source.outputs.source_root }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $out = Join-Path $env:RUNNER_TEMP 'FireHomeBridge-4.0.0-Install'
-          New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $files = @(
-            'SAIDA\FireHomeBridge.apk',
-            'SAIDA\SHA256.txt',
-            'INSTALAR-FIRE-HOME-BRIDGE.ps1',
-            'INSTALAR-FIRE-HOME-BRIDGE.bat',
-            'LEIA-ME.txt',
-            'README.md',
-            'CHANGELOG-4.0.0.md'
-          )
-          foreach ($relative in $files) {
-            if (-not (Test-Path -LiteralPath $relative -PathType Leaf)) { throw "Arquivo de instalação ausente: $relative" }
-            Copy-Item -LiteralPath $relative -Destination $out -Force
-          }
-
-      - name: Disponibilizar APK pronto para download
-        uses: actions/upload-artifact@v4
+          $apk = 'SAIDA\FireHomeBridge.apk'
+          $cert = 'ff38e3f36cffa3498d47a8b881cb0b6cd725ac832cbcaa5f55dfb6b022d34d68'
+          $report = & java -cp "$env:FHB_TOOLS\lib\apksigner.jar" com.android.apksigner.ApkSignerTool verify --verbose --print-certs $apk
+          if ($LASTEXITCODE -ne 0) { throw 'APK inválido' }
+          $digests = @($report | Where-Object { $_ -match '^Signer #\d+ certificate SHA-256 digest:' })
+          if ($digests.Count -ne 1 -or $digests[0].Trim() -ne "Signer #1 certificate SHA-256 digest: $cert") { throw 'Certificado inesperado' }
+          if ((Get-Item $apk).Length -lt 50000) { throw 'APK truncado' }
+          $hash = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLowerInvariant()
+          New-Item -ItemType Directory Install | Out-Null
+          Copy-Item $apk, 'INSTALAR-FIRE-HOME-BRIDGE.ps1', 'INSTALAR-FIRE-HOME-BRIDGE.bat', 'LEIA-ME.txt', 'CHANGELOG-4.0.0.txt', 'CERTIFICADO-REFERENCIA-SHA256.txt', 'VALIDACAO-FIRE-TV.md', 'THIRD_PARTY_NOTICES.txt' -Destination Install
+          Set-Content Install\SHA256.txt $hash -Encoding ascii
+          if ((Get-FileHash Install\FireHomeBridge.apk -Algorithm SHA256).Hash -ne (Get-Content Install\SHA256.txt)) { throw 'Hash divergente' }
+          "Commit $env:GITHUB_SHA / Certificado $cert / APK $hash" >> $env:GITHUB_STEP_SUMMARY
+      - uses: actions/upload-artifact@v4
         with:
           name: FireHomeBridge-4.0.0-Install
-          path: ${{ runner.temp }}/FireHomeBridge-4.0.0-Install/*
+          path: Install/
           if-no-files-found: error
           retention-days: 30
-
-      - name: Apagar keystore temporária
-        if: always()
-        shell: powershell
-        env:
-          FHB_SOURCE_ROOT: ${{ steps.source.outputs.source_root }}
-        run: |
-          if (-not [string]::IsNullOrWhiteSpace($env:FHB_SOURCE_ROOT)) {
-            $key = Join-Path $env:FHB_SOURCE_ROOT 'FireHomeBridge-work\tools\projectivy-bridge.keystore'
-            Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue
-          }
-          Remove-Item Env:PB_KEYSTORE_PASS -ErrorAction SilentlyContinue

@@ -1,19 +1,28 @@
-FireHomeManager-work/
-FireHomeManager-Dependencies/
+# Generated project/build output
+FireHomeBridge-work/
+ProjectivyBridge-work/
+SAIDA/
+
+# Local SDK/JDK dependencies
+FireHomeBridge-Dependencies/
 ProjectivyBridge-Dependencias/
 DEPENDENCIAS/
-SAIDA/
-*.apk
-*.aab
-*.dex
-*.class
-*.part
+
+# Signing material and local secrets
 *.keystore
 *.jks
 *.p12
 *.pfx
 *.pass
-FHM-migration-backup-*.json
+
+# Generated Android binaries
+*.apk
+*.aab
+*.dex
+*.class
+*.part
+
+# IDE / OS noise
 .idea/
 .vscode/
 .DS_Store

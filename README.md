@@ -1,33 +1,50 @@
 # Fire Home Bridge
 
-Aplicativo auxiliar independente para Amazon Fire TV: catálogo e configuração de launchers, tratamento do botão HOME, diagnóstico e manutenção seletiva de memória.
+**Gerenciador de launchers e do botão HOME para Amazon Fire TV.**
 
-**Versão:** 4.0.0  
-**Nome exibido:** Fire Home Bridge  
-**Application ID:** `com.firehome.manager`  
-**Compatibilidade declarada:** Android API 25 ou superior
+Versão: **4.0.0** · `versionCode` 43 · `applicationId com.firehome.manager` · `minSdk 25` · `targetSdk 36`.
 
-## Gerar e baixar o APK
+O Fire Home Bridge reúne catálogo e instalação de launchers, seleção de destino principal e fallback, encaminhamento e recuperação do botão HOME, diagnóstico de desempenho e manutenção seletiva de memória. O Projectivy é uma opção de launcher, não uma dependência obrigatória.
 
-**Toda a compilação acontece no GitHub Actions.** Não é necessário instalar Java, Android SDK, baixar dependências ou compilar no PC.
+## Identidade 4.0.0
 
-1. Abra a aba **Actions** deste repositório.
-2. Selecione **Fire Home Bridge — build e APK** na branch `migration/fire-home-manager-4.0.0`.
-3. Abra a execução mais recente e aguarde os trabalhos terminarem com sucesso.
-4. Em **Artifacts**, baixe `FireHomeBridge-4.0.0-Install`. O pacote contém o APK pronto, SHA-256, instalador e instruções.
+Esta versão adota uma identidade Android própria: `com.firehome.manager`. O nome e o ícone atuais são mantidos como Fire Home Bridge. A instalação é separada da versão anterior `tv.dumbtv.home`; Android não converte uma instalação em outra apenas porque a assinatura é igual. Instale e valide a nova versão antes de remover a anterior. Permissões concedidas via ADB e serviços de Acessibilidade devem ser configurados novamente para o novo pacote.
 
-O workflow recompõe a fonte, confere seu SHA-256, executa os sete testes Java, prepara a keystore original apenas no runner, compila, assina e verifica o APK. A chave privada não é incluída no repositório nem no artefato. O segredo da keystore e a senha permanecem nas configurações de Secrets do GitHub.
+A keystore original do projeto é mantida para assinar esta versão e futuras atualizações do novo application ID. Ela não transforma a instalação nova em atualização in-place da identidade antiga.
 
-## Identidade e migração
+## Compilação pelo GitHub Actions
 
-A versão 4.0.0 usa uma identidade Android própria: `com.firehome.manager`. É instalada como um aplicativo novo; não substitui `tv.dumbtv.home`. As permissões ADB e o serviço de Acessibilidade precisam ser configurados novamente. Não remova o aplicativo antigo antes de validar a nova versão no Fire TV.
+O checkout usa Git SHA-256 no repositório público FabioTrace/ProjectivyBridge e exige o commit exato que disparou a execução. O formato do Git é independente da assinatura Android.
 
-O repositório mantém o nome ProjectivyBridge para preservar o endereço Git. A marca do aplicativo é Fire Home Bridge.
+A branch `migration/fire-home-manager-4.0.0` usa Windows, Java 17 e SDK 36. Cada push nessa branch confere os hashes, executa os sete testes e compila. Apenas a etapa de assinatura recebe os segredos do repositório de destino, `PROJECTIVY_BRIDGE_KEYSTORE_BASE64` e `PB_KEYSTORE_PASS`. Use a chave original com alias `projectivybridge`. Nunca inclua esses valores em commits ou conversas.
 
-## Limites conhecidos
+O Artifact `FireHomeBridge-4.0.0-Install` exige assinatura válida, certificado de referência e hash conferido. Consulte VALIDACAO-FIRE-TV.md antes de aprovar a Release. Não há publicação automática. Para atualizar a fonte, revise o diff e regenere FONTES.sha256 com os hashes SHA-256 dos arquivos versionados, exceto o próprio índice, no formato sha256sum.
 
-A compilação e os testes automatizados não comprovam o comportamento do botão HOME no hardware. O Fire OS pode mostrar a interface Amazon antes do redirecionamento; não há garantia de ausência absoluta de quadros Amazon em todos os firmwares. Latência, inicialização, permissões e comportamento físico precisam ser verificados no aparelho, idealmente com captura HDMI.
+## Instalação pelo PC
 
-## Assinatura
+O artefato inclui `INSTALAR-FIRE-HOME-BRIDGE.bat` e o script PowerShell correspondente. Eles instalam via ADB, conferem o SHA-256, tentam conceder `READ_LOGS` e `WRITE_SECURE_SETTINGS`, colocam o pacote na whitelist quando suportado e abrem o aplicativo. O instalador não desinstala nem altera o pacote anterior, não ativa/desativa serviços de Acessibilidade e não sobrescreve configurações globais.
 
-O APK deve ser assinado com a keystore original, alias `projectivybridge`, cuja impressão digital de referência está em `CERTIFICADO-REFERENCIA-SHA256.txt`. Se a chave original não estiver configurada nos Secrets do GitHub, o workflow interrompe a execução sem gerar um APK com uma assinatura substituta.
+## Permissões e primeira configuração
+
+Como o package ID mudou, conceda as permissões especiais pelo ADB depois de instalar o APK:
+
+```powershell
+adb shell pm grant com.firehome.manager android.permission.READ_LOGS
+adb shell pm grant com.firehome.manager android.permission.WRITE_SECURE_SETTINGS
+```
+
+Ative manualmente o serviço **Fire Home Bridge - Serviço HOME** em Configurações de Acessibilidade. Preserve outros serviços necessários. O acesso a Uso de Apps pode exigir ativação separada nas configurações do Fire OS. A versão anterior deve permanecer instalada até concluir os testes. No Fire OS 7/API 28, antes de ativar o Guard novo, desative somente o Guard antigo em Acessibilidade (sem forçar parada nem desinstalar o app antigo) para que o serviço antigo restaure seu valor original de `alarm_manager_constants`. Depois confira `adb shell settings get global alarm_manager_constants`; se `min_futurity=0` ainda aparecer, não ative o Guard novo até restaurar o valor original. O novo pacote não consegue ler as preferências privadas do pacote antigo e, portanto, não pode adivinhar esse baseline.
+
+## Botão HOME e limites
+
+`Guard` coordena sinais de acessibilidade, tecla e ActivityManager. `HomeLogcatWatcher` observa ActivityManager quando `READ_LOGS` está concedida; a mudança de janela permanece como fallback. `HomeRequestGate` filtra duplicatas do mesmo toque sem impor teto global de pressões físicas. A política limita recuperação automática para não criar loops.
+
+O Fire OS pode apresentar a janela Amazon antes do redirecionamento. O aplicativo não usa overlay preto ou prévia sintética e não pode garantir ausência absoluta de quadros Amazon em todos os firmwares. É necessária validação por captura HDMI no aparelho real.
+
+## Memória
+
+A limpeza é seletiva, guiada por pressão real, protege o launcher ativo, apps recentes, componentes essenciais, VPN/Bluetooth e workers de sincronização. Workers são revalidados imediatamente antes de cada solicitação. Em Android 14/API 34+, o sistema restringe encerramento de processos de terceiros; a interface informa essa limitação em vez de declarar sucesso fictício.
+
+## Segurança e validação
+
+O repositório não contém keystore nem senha. Os testes Java determinísticos e a compilação/assinatura são executados pelo GitHub Actions. O sucesso do CI não comprova o comportamento de HOME ou a ausência de flash da Amazon no hardware. Teste atualização de permissões, reinicialização, HOME repetido, troca/fallback de launchers, sincronizações, VPN/Bluetooth, limpeza de RAM e captura HDMI antes de remover a instalação anterior.
