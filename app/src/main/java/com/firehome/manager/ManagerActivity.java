@@ -711,7 +711,7 @@ public final class ManagerActivity extends Activity {
         label.setSingleLine(false);
         label.setMaxLines(2);
         label.setGravity(Gravity.CENTER);
-        item.addView(label);
+        item.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
         navButtons.put(page, item);
         navIcons.put(page, icon);
         navLabels.put(page, label);
@@ -731,8 +731,6 @@ public final class ManagerActivity extends Activity {
         int stroke = focused ? ACCENT : (active ? 0xFF2F7CA6 : BORDER);
         int strokeWidth = focused ? 3 : (active ? 2 : 1);
         item.setBackground(panelDrawable(bg, stroke, strokeWidth, 12));
-        item.setScaleX(focused ? 1.03f : 1f);
-        item.setScaleY(focused ? 1.03f : 1f);
         int iconTint = focused ? TEXT : (active ? ACCENT : MUTED);
         Drawable d = resolveVectorIcon(iconNameForPage(page), fallbackIconForPage(page), iconTint);
         if (d != null) icon.setImageDrawable(d);
@@ -771,6 +769,8 @@ public final class ManagerActivity extends Activity {
             b.setCompoundDrawablesWithIntrinsicBounds(actionIcon, null, null, null);
             b.setCompoundDrawablePadding(dp(compact ? 6 : 8));
         }
+        b.setMinWidth(0);
+        b.setMinimumWidth(0);
         b.setMinHeight(dp(compact ? 42 : 48));
         b.setPadding(dp(compact ? 10 : 14), dp(8), dp(compact ? 10 : 14), dp(8));
         b.setFocusable(true);
@@ -787,8 +787,6 @@ public final class ManagerActivity extends Activity {
         int stroke = focused ? ACCENT : (primary ? 0xFF2D88B8 : BORDER);
         int strokeWidth = focused ? 3 : (primary ? 2 : 1);
         b.setBackground(panelDrawable(bg, stroke, strokeWidth, 12));
-        b.setScaleX(focused ? 1.02f : 1f);
-        b.setScaleY(focused ? 1.02f : 1f);
     }
 
     private LinearLayout card() {
@@ -1058,13 +1056,11 @@ public final class ManagerActivity extends Activity {
         LinearLayout device = detachedCard();
         addCardHeader(device, "Motor HOME", "Detecção, encaminhamento e recuperação");
         SharedPreferences homeControls = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE);
-        boolean watcherEnabled = homeControls.getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true);
-        boolean readLogsGranted = Build.VERSION.SDK_INT < 23 || checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED;
         addLine(device, "Launcher ativo", active.label + " (" + packageVersion(active.packageName) + ")");
         addLine(device, "Launcher de recuperação", fallback == null ? "Não definido (usa tela Amazon)" : fallback.label);
         addLine(device, "Aparelho / Mecanismo", safe(Build.MODEL) + " · " + mechanismName());
         homeEngineStateValue = addLine(device, "Estado do motor HOME", homeEngineState());
-        addLine(device, "Sinal READ_LOGS", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Ativo (" + homeControls.getString("watcher_status", "aguardando") + ")" : "Aguardando ADB"));
+        addLine(device, "Sinal READ_LOGS", watcherState(homeControls));
         homeLatencyValue = addLine(device, "HOME → " + active.label, homeLatencySummary());
         addLine(device, "Aceleração HOME", homeAccelerationState());
         homeOverrideValue = addLine(device, "Concorrência Override", overrideContentionSummary());
@@ -1211,17 +1207,14 @@ public final class ManagerActivity extends Activity {
             row.addView(desc, dlp);
         }
 
-        LinearLayout btnBar = new LinearLayout(this);
-        btnBar.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
-        LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, -2);
-        barLp.topMargin = dp(8);
+        List<Button> buttons = new ArrayList<>();
 
         if (info.installed && !isActive) {
             Button useBtn = actionButton("Usar no HOME", true);
             useBtn.setTag(Boolean.TRUE);
             styleActionButton(useBtn, false);
             useBtn.setOnClickListener(v -> activateLauncher(entry.packageName, info.resolvedActivity, entry.label));
-            addResponsiveAction(btnBar, useBtn, portrait, true);
+            buttons.add(useBtn);
         }
         if (info.installed && !isActive && !isFallback) {
             Button fbBtn = actionButton("Definir recuperação", true);
@@ -1231,36 +1224,47 @@ public final class ManagerActivity extends Activity {
                 logEvent("Launcher de recuperação definido: " + entry.label);
                 showPage("LAUNCHERS");
             });
-            addResponsiveAction(btnBar, fbBtn, portrait, false);
+            buttons.add(fbBtn);
         }
         if (isManuallyRegisteredLauncher(entry.packageName) && !isActive && !isFallback) {
             Button removeRegistrationBtn = actionButton("Remover registro manual", true);
             removeRegistrationBtn.setOnClickListener(v -> confirmRemoveCustomLauncher(entry));
-            addResponsiveAction(btnBar, removeRegistrationBtn, portrait, false);
+            buttons.add(removeRegistrationBtn);
         }
         if (entry.hasOfficialUpdateFeed()) {
             Button updBtn = actionButton(info.installed ? "Atualizar oficial" : "Instalar oficial", true);
             updBtn.setOnClickListener(v -> checkCatalogRelease(entry));
-            addResponsiveAction(btnBar, updBtn, portrait, false);
+            buttons.add(updBtn);
         }
         if (info.installed && LauncherCatalog.isUninstallAllowed(getPackageName(), entry.packageName, info.systemApp)) {
             Button rmBtn = actionButton("Desinstalar", true);
             rmBtn.setOnClickListener(v -> confirmUninstallLauncher(entry, isActive));
-            addResponsiveAction(btnBar, rmBtn, portrait, false);
+            buttons.add(rmBtn);
         }
-        if (btnBar.getChildCount() > 0) row.addView(btnBar, barLp);
+        addLauncherActions(row, buttons, portrait);
     }
 
-    private void addResponsiveAction(LinearLayout bar, Button b, boolean portrait, boolean first) {
-        LinearLayout.LayoutParams lp = portrait
-                ? new LinearLayout.LayoutParams(-1, -2)
-                : new LinearLayout.LayoutParams(0, -2, 1);
-        if (portrait) {
-            if (!first && bar.getChildCount() > 0) lp.topMargin = dp(6);
-        } else {
-            if (bar.getChildCount() > 0) lp.leftMargin = dp(6);
+    private void addLauncherActions(LinearLayout parent, List<Button> buttons, boolean portrait) {
+        if (buttons.isEmpty()) return;
+        Configuration config = getResources().getConfiguration();
+        // Leave space for the screen inset, both cards and the gap between buttons.
+        int available = Math.max(0, config.screenWidthDp - 144);
+        int minColumn = Math.round(180 * Math.max(1f, config.fontScale));
+        int columns = portrait ? 1 : Math.max(1, Math.min(3, available / minColumn));
+        for (int start = 0; start < buttons.size(); start += columns) {
+            LinearLayout bar = new LinearLayout(this);
+            bar.setOrientation(LinearLayout.HORIZONTAL);
+            bar.setBaselineAligned(false);
+            LinearLayout.LayoutParams rowParams = new LinearLayout.LayoutParams(-1, -2);
+            rowParams.topMargin = dp(8);
+            parent.addView(bar, rowParams);
+            int end = Math.min(start + columns, buttons.size());
+            for (int i = start; i < end; i++) {
+                LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(0, -2, 1);
+                if (i > start) params.leftMargin = dp(8);
+                bar.addView(buttons.get(i), params);
+            }
         }
-        bar.addView(b, lp);
     }
 
     private boolean isManuallyRegisteredLauncher(String pkg) {
@@ -2673,7 +2677,7 @@ public final class ManagerActivity extends Activity {
         addLine(detectorCard, "Launcher ativo", active.label + " (" + active.packageName + ")");
         addLine(detectorCard, "Mecanismo HOME", homeEngineState());
         addLine(detectorCard, "Detector antecipado (READ_LOGS)", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Permissão concedida" : "Aguardando ADB"));
-        addLine(detectorCard, "Leitor de eventos do Guard", homeControls.getString("watcher_status", "Ainda não iniciado"));
+        addLine(detectorCard, "Leitor de eventos do Guard", watcherState(homeControls));
         addLine(detectorCard, "TYPE_WINDOWS_CHANGED", windowsChanged ? "Ativo (experimental)" : "Somente diagnóstico");
         addLine(detectorCard, "Alarme HOME", AlarmTuning.describe(this));
         settingsOverrideValue = addLine(detectorCard, "Concorrência Override", overrideContentionSummary());
@@ -2681,8 +2685,7 @@ public final class ManagerActivity extends Activity {
         addButton(detectorCard, homeEnabled ? "Pausar mecanismo HOME" : "Ativar mecanismo HOME", () -> {
             boolean next = !getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).getBoolean("master_enabled", true);
             getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit().putBoolean("master_enabled", next).commit();
-            if (!next) getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit()
-                    .putString("watcher_status", "pausado pelo usuário").apply();
+            if (!next) HomeLogcatWatcher.updateStatus(this, "pausado pelo usuário");
             if (Build.VERSION.SDK_INT < 28) {
                 if (next && RamGuardian.hasUsageAccess(this)) Keeper.start(this);
                 else Keeper.stop(this);
@@ -2701,13 +2704,10 @@ public final class ManagerActivity extends Activity {
             if (next) {
                 boolean masterOn = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
                         .getBoolean("master_enabled", true);
-                getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit()
-                        .putString("watcher_status", masterOn
-                                ? "solicitando início ao Guard" : "aguardando ativação do mecanismo HOME").apply();
+                HomeLogcatWatcher.updateStatus(this, masterOn
+                        ? "solicitando início ao Guard" : "aguardando ativação do mecanismo HOME");
                 if (masterOn) sendHomeControl(HomeLogcatWatcher.ACTION_START);
             } else {
-                getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit()
-                        .putString("watcher_status", "desativado").apply();
                 HomeLogcatWatcher.stop(this);
             }
             logEvent("Detector antecipado " + (next ? "ativado" : "desativado"));
@@ -2882,6 +2882,17 @@ public final class ManagerActivity extends Activity {
         return includeDetails
                 ? "Ativo · preserva launcher, sincronização de cards, último app e recentes"
                 : "Ativo (calibrado)";
+    }
+
+    private String watcherState(SharedPreferences controls) {
+        if (Build.VERSION.SDK_INT < 28) return "Não aplicável";
+        if (!controls.getBoolean("master_enabled", true)) return "Pausado pelo usuário";
+        if (!controls.getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true)) return "Desativado";
+        if (!Guard.isConnected()) return "Aguardando conexão do Guard";
+        if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) {
+            return "Aguardando permissão pelo ADB";
+        }
+        return controls.getString("watcher_status", "Ainda não iniciado");
     }
 
     private boolean isGuardServiceEnabled() {

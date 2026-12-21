@@ -143,10 +143,6 @@ public final class Guard extends AccessibilityService {
                 if (masterEnabled()) startHomeWatcher(true);
             } else if (HomeLogcatWatcher.ACTION_STOP.equals(action)) {
                 HomeLogcatWatcher.stop(Guard.this);
-            } else if (HomeLogcatWatcher.ACTION_STATUS.equals(action)) {
-                String status = intent.getStringExtra("status");
-                if (status != null) getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
-                        .edit().putString("watcher_status", status).apply();
             } else if (HomeLogcatWatcher.ACTION_HOME_SIGNAL.equals(action) && masterEnabled()) {
                 int writerUid = intent.getIntExtra("writer_uid", -1);
                 int callerUid = intent.getIntExtra("caller_uid", -1);
@@ -292,7 +288,6 @@ public final class Guard extends AccessibilityService {
             homeFilter.addAction("com.firehome.manager.action.RESUME_GUARD");
             homeFilter.addAction(HomeLogcatWatcher.ACTION_START);
             homeFilter.addAction(HomeLogcatWatcher.ACTION_STOP);
-            homeFilter.addAction(HomeLogcatWatcher.ACTION_STATUS);
             registerReceiverCompat(homeWatchReceiver, homeFilter, HomeLogcatWatcher.INTERNAL_PERMISSION, false);
             homeWatchReceiverRegistered = true;
             registerReceiverCompat(closeDialogsReceiver,

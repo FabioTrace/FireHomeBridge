@@ -7,6 +7,8 @@
 - Instalador para Windows com verificação do aparelho, do usuário e do arquivo. Permissões adicionais por opção explícita.
 - APK, ZIP de instalação e respectivos SHA-256 separados no artefato de teste.
 - O registro do alarme é mantido até a confirmação da restauração. A tela diferencia um Guard habilitado de um Guard conectado.
+- Os botões de launcher ocupam mais de uma linha quando necessário. O foco usa cor e borda sem ampliar os botões.
+- O leitor atualiza o status apenas quando ele muda, sem uma segunda transmissão interna.
 
 ## 4.0.0 · código 43
 

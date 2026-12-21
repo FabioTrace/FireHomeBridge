@@ -2,6 +2,7 @@ package com.firehome.manager;
 
 import android.content.Context;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
 import android.util.Log;
@@ -21,7 +22,6 @@ final class HomeLogcatWatcher {
     static final String ACTION_RESTART = "com.firehome.manager.action.RESTART_HOME_WATCH";
     static final String ACTION_START = "com.firehome.manager.action.START_HOME_WATCH";
     static final String ACTION_STOP = "com.firehome.manager.action.STOP_HOME_WATCH";
-    static final String ACTION_STATUS = "com.firehome.manager.action.HOME_WATCH_STATUS";
     // Persisted preference file name from earlier releases; do not change the value.
     static final String LEGACY_PREFS = "bridge_controls";
     static final String KEY_WATCH_ENABLED = "logcat_watch_enabled";
@@ -183,14 +183,15 @@ final class HomeLogcatWatcher {
         }
     }
 
-    private static void updateStatus(Context app, String value) {
+    // The Guard and manager share this process. Status is state, not a HOME command.
+    static void updateStatus(Context app, String value) {
         try {
-            app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE).edit().putString("watcher_status", value).apply();
-            Intent status = new Intent(ACTION_STATUS).setPackage(app.getPackageName());
-            status.putExtra("status", value);
-            app.sendBroadcast(status, INTERNAL_PERMISSION);
-        } catch (Throwable failure) {
-            Log.w(TAG, "homewatch: não foi possível comunicar o status", failure);
+            SharedPreferences prefs = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE);
+            if (!value.equals(prefs.getString("watcher_status", null))) {
+                prefs.edit().putString("watcher_status", value).apply();
+            }
+        } catch (RuntimeException failure) {
+            Log.w(TAG, "Não foi possível registrar o estado do leitor", failure);
         }
     }
 }
