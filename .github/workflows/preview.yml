@@ -1,0 +1,67 @@
+name: Publicar prévia verificada
+on:
+  push:
+    branches: [prepare/fire-home-4.0.1]
+    paths: [config/preview.json]
+  workflow_dispatch:
+
+permissions: {}
+jobs:
+  preview:
+    if: github.repository == 'FabioTrace/ProjectivyBridge' && (github.ref == 'refs/heads/prepare/fire-home-4.0.1' || github.ref == 'refs/heads/main')
+    permissions:
+      actions: read
+      contents: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Validar a origem e promover os mesmos arquivos assinados
+        env:
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$GH_REPO"
+          gh api "$repo/contents/config/preview.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > request.json
+          version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' request.json)
+          run=$(jq -er '.run | tostring | select(test("^[0-9]+$"))' request.json)
+          artifact=$(jq -er '.artifact | tostring | select(test("^[0-9]+$"))' request.json)
+          digest() { jq -er --arg field "$1" '.[$field] | select(test("^[0-9a-f]{64}$"))' request.json; }
+          target=$(digest commit)
+          gh api "$repo/actions/runs/$run" > run.json
+          jq -e --arg sha "$target" --arg repo "$GH_REPO" '
+            .conclusion == "success" and .event == "push" and .head_sha == $sha and
+            .head_repository.full_name == $repo and .path == ".github/workflows/fire-home-manager.yml"
+          ' run.json > /dev/null
+          number=$(jq -er '.run_number' run.json)
+          stem="FireHomeBridge-$version"
+          tag="v$version-build.$number"
+          gh api "$repo/actions/artifacts/$artifact" > artifact.json
+          jq -e --argjson id "$run" --arg name "$stem-Install" '
+            .workflow_run.id == $id and .name == $name and .expired == false
+          ' artifact.json > /dev/null
+          gh api "$repo/actions/artifacts/$artifact/zip" > artifact.zip
+          echo "$(digest archive_sha256)  artifact.zip" | sha256sum -c -
+          apk="$stem.apk"
+          installer="$stem-Install.zip"
+          for file in "$apk" "$installer" "$apk.sha256" "$installer.sha256" sources.sha256; do
+            unzip -p artifact.zip "$file" > "$file"
+            test -s "$file"
+          done
+          for file in "$apk" "$installer"; do
+            hash=$(sha256sum "$file")
+            test "$hash" = "$(cat "$file.sha256")"
+          done
+          echo "$(digest apk_sha256)  $apk" | sha256sum -c -
+          echo "$(digest installer_sha256)  $installer" | sha256sum -c -
+          unzip -p "$installer" FireHomeBridge.apk | cmp - "$apk"
+          unzip -p "$installer" VERSION.txt | grep -Fx "$target"
+          printf 'Prévia para testes. Validação no aparelho pendente.\n\n' > notes.md
+          printf 'Baixe **%s** para atualizar o app ou **%s** para instalar pelo Windows com ADB. Preserve os dados da instalação anterior.\n\n' "$apk" "$installer" >> notes.md
+          printf 'Arquivos da [execução %s](https://github.com/%s/actions/runs/%s). Confira o SHA-256 com o arquivo correspondente.\n' "$number" "$GH_REPO" "$run" >> notes.md
+          gh release create "$tag" "$apk" "$installer" "$apk.sha256" "$installer.sha256" sources.sha256 \
+            --repo "$GH_REPO" --target "$target" --prerelease --latest=false \
+            --title "Fire Home Bridge $version · Teste $number" --notes-file notes.md
+          gh release view "$tag" --repo "$GH_REPO" --json isPrerelease,assets,url > published.json
+          jq -e '.isPrerelease and (.assets | length == 5)' published.json
+          jq -r '.url, (.assets[] | [.name, .size, .digest] | @tsv)' published.json

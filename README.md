@@ -2,8 +2,9 @@
 
 Aplicativo Android para escolher um launcher no Fire TV, acompanhar o funcionamento do HOME e gerenciar a memória. O repositório mantém o nome histórico ProjectivyBridge.
 
-**Em preparação · 4.0.1 (44)**  
-A última versão publicada desta linha é a [prévia 4.0.0, compilação 14](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.0-build.14). A aprovação automática de uma compilação ainda exige validação no aparelho antes da publicação estável.
+**Em preparação · 4.0.1 (44)**
+
+A versão de referência para comparar os testes é a [prévia 4.0.0, compilação 14](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.0-build.14). A aprovação automática de uma compilação ainda exige validação no aparelho antes da publicação estável.
 
 ## Instalação
 

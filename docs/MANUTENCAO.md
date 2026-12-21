@@ -17,3 +17,9 @@ O artefato fica disponível durante 30 dias. Contém o APK, o instalador ZIP, os
 ## Histórico
 
 [Documentos de versões anteriores](history) são registros de época. Os scripts antigos de geração local e cadastro de segredos continuam disponíveis na [tag de origem](https://github.com/FabioTrace/ProjectivyBridge/tree/v4.0.0-build.14).
+
+## Prévia para testes
+
+A [publicação de prévia](../.github/workflows/preview.yml) é separada da compilação. Para solicitar uma prévia na branch de preparação autorizada, revise e altere explicitamente [config/preview.json](../config/preview.json). Essa alteração publica arquivos no GitHub. O campo `run` contém o ID da execução aprovada, e `artifact` identifica o artefato daquela execução. Os hashes apontam para o arquivo externo do Actions, o APK e o instalador, respectivamente.
+
+O publicador confere a execução, o commit, os hashes e os arquivos internos do instalador. A tag aponta para o commit compilado. O processo reutiliza os binários assinados e não recebe a chave. Ele cria somente prévias e falha se a Release já existir. O merge na main não publica uma versão estável.
