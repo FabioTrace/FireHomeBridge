@@ -10,7 +10,13 @@ Escolha qual launcher abrir com o botão **HOME** do Fire TV, confira o estado d
 
 Versão de teste · código 44 · [compilação 16](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50893256149) · [mudanças da versão](CHANGELOG.md)
 
-A validação no Fire TV está pendente. O comportamento do HOME e da limpeza de memória varia conforme o aparelho, as permissões e a versão do sistema.
+**[Ver andamento do projeto e tarefas pendentes](docs/ANDAMENTO.md)**
+
+| Estado | Fire Home Bridge 4.0.1 |
+| --- | --- |
+| Entregue | APK assinado, instalador, ajustes nos botões e correções no estado do Guard e na restauração do alarme. |
+| A validar no Fire TV | Atualização, navegação pelo controle, HOME, limpeza de memória, pausa e reinício. |
+| Próximas melhorias | Corrigir a confirmação da limpeza, otimizar a RAM de todos os apps e medir a resposta do HOME. |
 
 ### Instalar ou atualizar
 
