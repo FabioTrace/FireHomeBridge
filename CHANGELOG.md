@@ -2,7 +2,7 @@
 
 ## 4.0.1 · código 44 · prévia
 
-[Compilação 16](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.1-build.16) · Validação no aparelho pendente
+[Compilação 16](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.1-build.16) · Validação no aparelho pendente
 
 - Organização das fontes Android, recursos, testes e ferramentas em pastas próprias.
 - Versão centralizada em ProductIdentity. O Actions confere a árvore do commit e gera o índice de fontes junto com o artefato.
@@ -14,7 +14,7 @@
 
 ## 4.0.0 · código 43
 
-[Compilação 14](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.0-build.14) · [Notas originais](docs/history/CHANGELOG-4.0.0.txt)
+[Compilação 14](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.0-build.14) · [Notas originais](docs/history/CHANGELOG-4.0.0.txt)
 
 Migração para com.firehome.manager, catálogo de launchers e revisão da limpeza de memória.
 

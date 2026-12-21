@@ -17,7 +17,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      SIGN_BUILD: ${{ github.event_name != 'pull_request' && github.repository == 'FabioTrace/ProjectivyBridge' && github.ref == 'refs/heads/main' }}
+      SIGN_BUILD: ${{ github.event_name != 'pull_request' && github.repository_id == '1487663255' && github.ref == 'refs/heads/main' }}
     steps:
       - name: Obter a revisão exata do repositório SHA-256
         run: |

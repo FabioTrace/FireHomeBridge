@@ -10,7 +10,7 @@ on:
 permissions: {}
 jobs:
   preview:
-    if: github.repository == 'FabioTrace/ProjectivyBridge' && github.ref == 'refs/heads/main'
+    if: github.repository_id == '1487663255' && github.ref == 'refs/heads/main'
     permissions:
       actions: read
       contents: write

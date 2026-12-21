@@ -8,6 +8,8 @@ As fontes são arquivos normais do Git. O formato de objetos deste repositório 
 
 ## GitHub Actions
 
+Os workflows conferem o identificador do repositório antes de assinar o APK ou publicar uma prévia. Os endereços usados na execução acompanham o nome atual do repositório. O alias da chave e os caminhos locais de instalações anteriores continuam válidos.
+
 O workflow prepara JDK 17, compila os testes Java com destino Java 8 e executa cada classe com sufixo Test. A compilação Android usa SDK 36, Build Tools 36.0.0, AAPT2, D8 e zipalign. O pacote exige API 25 ou superior e declara API alvo 36. Essa faixa não representa uma lista de aparelhos validados.
 
 Pull requests destinados à main verificam o projeto sem assinar. Nas compilações da `main` do repositório original, apenas a etapa de assinatura recebe os segredos `PROJECTIVY_BRIDGE_KEYSTORE_BASE64` e `PB_KEYSTORE_PASS`. A chave temporária é removida ao final dessa etapa. O apksigner confere a assinatura e o certificado contra a [referência](../config/CERTIFICADO-REFERENCIA-SHA256.txt). Nunca substitua a chave para resolver uma falha de compilação.
@@ -31,8 +33,8 @@ A `main` concentra o desenvolvimento atual. Use as tags para consultar as versõ
 
 | Referência | Conteúdo |
 | --- | --- |
-| [4.0.1 · compilação 16](https://github.com/FabioTrace/ProjectivyBridge/tree/v4.0.1-build.16) | Fontes do APK de teste |
-| [4.0.0 · compilação 14](https://github.com/FabioTrace/ProjectivyBridge/tree/v4.0.0-build.14) | Migração da identidade Android e scripts anteriores |
-| [Publicação da 4.0.0](https://github.com/FabioTrace/ProjectivyBridge/commit/c9f12f74f3807036c02f6817cf9fef85a5591b63a26005933299238f3a24fa8b) | Rotina histórica de publicação da compilação 14 |
-| [Base anterior da main](https://github.com/FabioTrace/ProjectivyBridge/commit/e0e84bb032a0adf1769078e999cd846e56ede78523ec5f5b851dbb81bed5e82d) | Gerador da linha 3.0.0-beta2 |
-| [Preparação da beta2](https://github.com/FabioTrace/ProjectivyBridge/commit/39edaaa29e9110968a1b9a1dbde2fb2518057b525c8ae0c900aed61239ae0147) | Arquivo de preparação conservado para consulta histórica |
+| [4.0.1 · compilação 16](https://github.com/FabioTrace/FireHomeBridge/tree/v4.0.1-build.16) | Fontes do APK de teste |
+| [4.0.0 · compilação 14](https://github.com/FabioTrace/FireHomeBridge/tree/v4.0.0-build.14) | Migração da identidade Android e scripts anteriores |
+| [Publicação da 4.0.0](https://github.com/FabioTrace/FireHomeBridge/commit/c9f12f74f3807036c02f6817cf9fef85a5591b63a26005933299238f3a24fa8b) | Rotina histórica de publicação da compilação 14 |
+| [Base anterior da main](https://github.com/FabioTrace/FireHomeBridge/commit/e0e84bb032a0adf1769078e999cd846e56ede78523ec5f5b851dbb81bed5e82d) | Gerador da linha 3.0.0-beta2 |
+| [Preparação da beta2](https://github.com/FabioTrace/FireHomeBridge/commit/39edaaa29e9110968a1b9a1dbde2fb2518057b525c8ae0c900aed61239ae0147) | Arquivo de preparação conservado para consulta histórica |

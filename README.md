@@ -1,14 +1,14 @@
 # Fire Home Bridge
 
-[![Compilação e testes](https://github.com/FabioTrace/ProjectivyBridge/actions/workflows/fire-home-manager.yml/badge.svg?branch=main)](https://github.com/FabioTrace/ProjectivyBridge/actions/workflows/fire-home-manager.yml)
+[![Compilação e testes](https://github.com/FabioTrace/FireHomeBridge/actions/workflows/fire-home-manager.yml/badge.svg?branch=main)](https://github.com/FabioTrace/FireHomeBridge/actions/workflows/fire-home-manager.yml)
 
-Escolha qual launcher abrir com o botão **HOME** do Fire TV, confira o estado do serviço de Acessibilidade e gerencie os aplicativos em segundo plano. O Fire Home Bridge é um aplicativo Android. O repositório mantém o nome original **ProjectivyBridge**.
+Escolha qual launcher abrir com o botão **HOME** do Fire TV, confira o estado do serviço de Acessibilidade e gerencie os aplicativos em segundo plano. O Fire Home Bridge é um aplicativo Android.
 
 ## Baixar a prévia 4.0.1
 
-**[Baixar APK](https://github.com/FabioTrace/ProjectivyBridge/releases/download/v4.0.1-build.16/FireHomeBridge-4.0.1.apk)** · **[Baixar instalador para Windows](https://github.com/FabioTrace/ProjectivyBridge/releases/download/v4.0.1-build.16/FireHomeBridge-4.0.1-Install.zip)** · [Notas e hashes SHA-256](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.1-build.16)
+**[Baixar APK](https://github.com/FabioTrace/FireHomeBridge/releases/download/v4.0.1-build.16/FireHomeBridge-4.0.1.apk)** · **[Baixar instalador para Windows](https://github.com/FabioTrace/FireHomeBridge/releases/download/v4.0.1-build.16/FireHomeBridge-4.0.1-Install.zip)** · [Notas e hashes SHA-256](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.1-build.16)
 
-Versão de teste · código 44 · [compilação 16](https://github.com/FabioTrace/ProjectivyBridge/actions/runs/50893256149) · [mudanças da versão](CHANGELOG.md)
+Versão de teste · código 44 · [compilação 16](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50893256149) · [mudanças da versão](CHANGELOG.md)
 
 A validação no Fire TV está pendente. O comportamento do HOME e da limpeza de memória varia conforme o aparelho, as permissões e a versão do sistema.
 
@@ -32,4 +32,4 @@ O launcher escolhido é instalado separadamente. Para testar esta prévia, siga 
 | [config](config) | Referência do certificado e identificação da prévia |
 | [docs](docs) | Arquitetura, validação, manutenção e histórico |
 
-[Arquitetura](docs/ARQUITETURA.md) · [Manutenção e distribuição](docs/MANUTENCAO.md) · [Versões anteriores](https://github.com/FabioTrace/ProjectivyBridge/releases) · [Avisos de terceiros](THIRD_PARTY_NOTICES.txt)
+[Arquitetura](docs/ARQUITETURA.md) · [Manutenção e distribuição](docs/MANUTENCAO.md) · [Versões anteriores](https://github.com/FabioTrace/FireHomeBridge/releases) · [Avisos de terceiros](THIRD_PARTY_NOTICES.txt)
