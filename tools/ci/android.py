@@ -1,5 +1,6 @@
 """Run on the Windows Actions runner with JDK 17 and the Android SDK."""
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -59,9 +60,19 @@ def build():
     run(tools / 'zipalign.exe', '-f', '-p', 4, unsigned, aligned)
     run(tools / 'zipalign.exe', '-c', 4, aligned)
     info = subprocess.check_output([aapt, 'dump', 'badging', aligned]).decode('utf8', errors='replace')
-    for field in (f"package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'",
-                  f"sdkVersion:'{MIN_SDK}'", f"targetSdkVersion:'{TARGET_SDK}'"):
-        require(field in info, 'Missing APK metadata: '+field)
+    identity_line = f"package: name='{PACKAGE}' versionCode='{code}' versionName='{version}'"
+    require(identity_line in info, 'Missing APK metadata: '+identity_line)
+    # AAPT2 versions differ in their min-SDK labels and whitespace. Use the manifest
+    # analyzer when a value is absent. A mismatched value always fails the build.
+    for name, label, expected in [('min-sdk', '(?:minSdkVersion|sdkVersion)', MIN_SDK),
+                                  ('target-sdk', 'targetSdkVersion', TARGET_SDK)]:
+        matches = re.findall(rf"(?im)^\s*{label}\s*:\s*'?(\d+)'?\s*$", info)
+        if not matches:
+            analyzer = sdk / 'cmdline-tools/latest/bin/apkanalyzer.bat'
+            value = subprocess.check_output([analyzer, 'manifest', name, aligned]).decode().strip()
+            matches = [value]
+        print(f'{name} in APK: {matches}')
+        require(matches == [str(expected)], f'Expected {name} {expected}')
     print(f'APK verified: {PACKAGE} {version} ({code}), min {MIN_SDK}, target {TARGET_SDK}')
 
 
