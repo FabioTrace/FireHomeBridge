@@ -317,6 +317,10 @@ public final class Guard extends AccessibilityService {
                 + " retries=" + retriesEnabled + " alarm=" + AlarmTuning.describe(this));
     }
 
+    static boolean isConnected() {
+        return running != null;
+    }
+
     static void refreshAlarmTuning() {
         Guard guard = running;
         if (guard != null) guard.applyAlarmTuningState();

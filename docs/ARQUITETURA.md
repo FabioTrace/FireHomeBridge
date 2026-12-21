@@ -7,7 +7,7 @@ O projeto usa Java e recursos Android nativos. O manifesto declara o pacote `com
 - **ManagerActivity** apresenta a interface para controle remoto, o diagnóstico e as configurações.
 - **Guard** é o serviço de Acessibilidade. Coordena os eventos do HOME e o ciclo de vida do HomeLogcatWatcher. A disponibilidade dos sinais depende das permissões, da conexão do serviço e do sistema.
 - **HomeLogParser, HomeRequestGate e HomeLaunchPolicy** separam interpretação de eventos, deduplicação e tentativas de abertura. Os testes dessas regras rodam sem o Android.
-- **AlarmConfig e AlarmTuning** controlam o ajuste opcional de alarme na API 28. Ele afeta uma configuração global e requer permissão especial.
+- **AlarmConfig, AlarmRecovery e AlarmTuning** controlam o ajuste opcional de alarme na API 28. Ele afeta uma configuração global e requer permissão especial. O registro local guarda os valores anterior e aplicado. Na restauração, o app confere o valor atual e preserva o registro em caso de conflito ou falha de leitura.
 - **Keeper e BootReceiver** atendem ao caminho legado abaixo da API 28. Nas APIs seguintes, o sistema é responsável por conectar o serviço de Acessibilidade.
 - **LauncherCatalog, LauncherController e ApkProvider** atendem à seleção de launcher e ao envio de um APK escolhido para o instalador do Android.
 - **RamGuardian e RamCleanupPolicy** coordenam o diagnóstico e a seleção de processos em segundo plano, com proteções para apps em uso e serviços essenciais. Restrições do sistema podem limitar a limpeza.

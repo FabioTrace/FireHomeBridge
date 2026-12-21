@@ -329,7 +329,7 @@ public final class ManagerActivity extends Activity {
             else Keeper.stop(this);
         }
         if (Build.VERSION.SDK_INT >= 28) {
-            if (Build.VERSION.SDK_INT == 28 && masterEnabled && isGuardServiceEnabled()) AlarmTuning.engage(this);
+            if (Build.VERSION.SDK_INT == 28 && masterEnabled && Guard.isConnected()) AlarmTuning.engage(this);
             else AlarmTuning.release(this);
             Guard.refreshAlarmTuning();
         }
@@ -2671,9 +2671,9 @@ public final class ManagerActivity extends Activity {
         LinearLayout detectorCard = card();
         addCardHeader(detectorCard, "1. Motor HOME Universal", "Detecção antecipada e aceleração");
         addLine(detectorCard, "Launcher ativo", active.label + " (" + active.packageName + ")");
-        addLine(detectorCard, "Mecanismo HOME", homeEnabled ? "Ativo" : "Pausado pelo usuário");
+        addLine(detectorCard, "Mecanismo HOME", homeEngineState());
         addLine(detectorCard, "Detector antecipado (READ_LOGS)", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Permissão concedida" : "Aguardando ADB"));
-        addLine(detectorCard, "Leitor logcat (:homewatch)", homeControls.getString("watcher_status", "Ainda não iniciado"));
+        addLine(detectorCard, "Leitor de eventos do Guard", homeControls.getString("watcher_status", "Ainda não iniciado"));
         addLine(detectorCard, "TYPE_WINDOWS_CHANGED", windowsChanged ? "Ativo (experimental)" : "Somente diagnóstico");
         addLine(detectorCard, "Alarme HOME", AlarmTuning.describe(this));
         settingsOverrideValue = addLine(detectorCard, "Concorrência Override", overrideContentionSummary());
@@ -2687,7 +2687,7 @@ public final class ManagerActivity extends Activity {
                 if (next && RamGuardian.hasUsageAccess(this)) Keeper.start(this);
                 else Keeper.stop(this);
             } else {
-                if (next && Build.VERSION.SDK_INT == 28 && isGuardServiceEnabled()) AlarmTuning.engage(this);
+                if (next && Build.VERSION.SDK_INT == 28 && Guard.isConnected()) AlarmTuning.engage(this);
                 else AlarmTuning.release(this);
                 Guard.refreshAlarmTuning();
             }
@@ -2740,17 +2740,22 @@ public final class ManagerActivity extends Activity {
         }
         if (Build.VERSION.SDK_INT == 28) {
             addButton(detectorCard, "Otimizar alarme HOME (Fire OS 7)", () -> {
-                boolean optimized = AlarmTuning.engage(this);
+                boolean enabled = homeControls.getBoolean("master_enabled", true) && Guard.isConnected();
+                boolean optimized = enabled && AlarmTuning.engage(this);
                 Guard.refreshAlarmTuning();
-                String message = optimized
-                        ? "O alarme HOME agora usa min_futurity=0. A abertura pelo Guard não precisa mais aguardar a futurity padrão do Fire OS."
-                        : "O Fire OS não concedeu WRITE_SECURE_SETTINGS. Para liberar a otimização, execute uma vez no computador:\n\nadb shell pm grant com.firehome.manager android.permission.WRITE_SECURE_SETTINGS\n\nDepois volte ao aplicativo.";
+                String message = AlarmTuning.describe(this);
+                if (!enabled) {
+                    message += "\n\nO Guard precisa estar conectado e o mecanismo HOME ativo.";
+                } else if (!optimized && checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                        != PackageManager.PERMISSION_GRANTED) {
+                    message += "\n\nPermissão especial ausente. Confira a configuração pelo ADB.";
+                }
                 new AlertDialog.Builder(this)
-                        .setTitle(optimized ? "Alarme HOME otimizado" : "Concessão necessária")
+                        .setTitle("Estado do alarme HOME")
                         .setMessage(message)
-                        .setPositiveButton("OK", (dialog, which) -> dialog.dismiss())
+                        .setPositiveButton("OK", null)
                         .show();
-                logEvent("Otimização do alarme HOME: " + (optimized ? "aplicada" : "aguardando WRITE_SECURE_SETTINGS"));
+                logEvent("Alarme HOME: " + message);
                 showPage("CONFIGURAÇÕES");
             }, false);
         }
@@ -2884,8 +2889,12 @@ public final class ManagerActivity extends Activity {
         try {
             String enabled = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             int master = Settings.Secure.getInt(getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
-            return master == 1 && enabled != null
-                    && enabled.toLowerCase(Locale.US).contains("com.firehome.manager/com.firehome.manager.guard");
+            if (master != 1 || enabled == null) return false;
+            android.content.ComponentName guard = new android.content.ComponentName(this, Guard.class);
+            for (String item : enabled.split(":")) {
+                if (guard.equals(android.content.ComponentName.unflattenFromString(item))) return true;
+            }
+            return false;
         } catch (Throwable ignored) {
             return false;
         }
@@ -2893,7 +2902,10 @@ public final class ManagerActivity extends Activity {
 
     private String homeEngineState() {
         if (Build.VERSION.SDK_INT >= 28) {
-            return isGuardServiceEnabled() ? "Guard habilitado" : "Guard não habilitado";
+            if (!getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
+                    .getBoolean("master_enabled", true)) return "Pausado pelo usuário";
+            if (Guard.isConnected()) return "Guard conectado";
+            return isGuardServiceEnabled() ? "Guard habilitado, aguardando conexão" : "Guard não habilitado";
         }
         try {
             AppOpsManager ops = (AppOpsManager) getSystemService(APP_OPS_SERVICE);
