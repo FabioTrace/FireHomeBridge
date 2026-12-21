@@ -4,10 +4,10 @@ package com.firehome.manager;
 final class ProductIdentity {
     static final String NAME = "Fire Home Bridge";
     static final String LOG_TAG = "FireHomeBridge";
-    static final String USER_AGENT = "FireHomeBridge/4.0.0";
-    static final String VERSION = "4.0.0";
-    static final String VERSION_NAME = "4.0.0";
-    static final int VERSION_CODE = 43;
+    static final String VERSION = "4.0.1";
+    static final String VERSION_NAME = VERSION;
+    static final String USER_AGENT = LOG_TAG + "/" + VERSION;
+    static final int VERSION_CODE = 44;
     static final String ANDROID_APPLICATION_ID = "com.firehome.manager";
 
     private ProductIdentity() { }

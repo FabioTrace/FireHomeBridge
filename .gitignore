@@ -27,3 +27,20 @@ DEPENDENCIAS/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# CI, diagnósticos e dados locais
+build/
+dist/
+__pycache__/
+*.pyc
+.gradle/
+local.properties
+.env
+.env.*
+*.key
+*.pem
+*.log
+*.zip
+*.idsig
+FireHome-Backups/
+FireHome-Logs/

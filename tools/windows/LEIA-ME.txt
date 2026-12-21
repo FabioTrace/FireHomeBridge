@@ -1,0 +1,18 @@
+Fire Home Bridge para Fire TV com Android
+
+1. Extraia o ZIP por inteiro. Confira o SHA-256 do ZIP com o arquivo da mesma compilação.
+2. Ative a depuração ADB no Fire TV. Use as Platform Tools oficiais do Android no Windows.
+3. Execute INSTALAR-FIRE-HOME-BRIDGE.bat e informe o IPv4 que aparece na TV. Autorize a conexão na TV.
+4. Confira o launcher selecionado e o estado do Guard no aplicativo antes de testar HOME.
+
+O instalador usa adb install -r e preserva os dados e as permissões existentes. Se o Guard antigo
+estiver habilitado, pause-o e confira o valor original dos alarmes antes de migrar. Nunca presuma o valor.
+
+Para conceder acesso aos logs do sistema, escrita em configurações protegidas e exceção de energia,
+use o PowerShell nesta pasta e execute apenas se aceitar essas permissões adicionais.
+
+.\INSTALAR-FIRE-HOME-BRIDGE.ps1 -Configurar
+
+O instalador preserva os serviços de Acessibilidade. Alguns firmwares não oferecem a ativação na interface.
+Uma instalação nova pode exigir configuração separada. Uma atualização da 4.0.0 usa o mesmo pacote.
+Consulte VALIDACAO.md antes de remover o app ou limpar dados.
