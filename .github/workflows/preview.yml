@@ -1,14 +1,16 @@
 name: Publicar prévia verificada
 on:
-  push:
-    branches: [prepare/fire-home-4.0.1]
-    paths: [config/preview.json]
   workflow_dispatch:
+    inputs:
+      run_id:
+        description: ID da execução aprovada que consta em config/preview.json
+        required: true
+        type: string
 
 permissions: {}
 jobs:
   preview:
-    if: github.repository == 'FabioTrace/ProjectivyBridge' && (github.ref == 'refs/heads/prepare/fire-home-4.0.1' || github.ref == 'refs/heads/main')
+    if: github.repository == 'FabioTrace/ProjectivyBridge' && github.ref == 'refs/heads/main'
     permissions:
       actions: read
       contents: write
@@ -17,6 +19,7 @@ jobs:
     steps:
       - name: Validar a origem e promover os mesmos arquivos assinados
         env:
+          APPROVED_RUN: ${{ inputs.run_id }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -25,12 +28,13 @@ jobs:
           gh api "$repo/contents/config/preview.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > request.json
           version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' request.json)
           run=$(jq -er '.run | tostring | select(test("^[0-9]+$"))' request.json)
+          test "$run" = "$APPROVED_RUN"
           artifact=$(jq -er '.artifact | tostring | select(test("^[0-9]+$"))' request.json)
           digest() { jq -er --arg field "$1" '.[$field] | select(test("^[0-9a-f]{64}$"))' request.json; }
           target=$(digest commit)
           gh api "$repo/actions/runs/$run" > run.json
           jq -e --arg sha "$target" --arg repo "$GH_REPO" '
-            .conclusion == "success" and .event == "push" and .head_sha == $sha and
+            .conclusion == "success" and .event == "push" and .head_sha == $sha and .head_branch == "main" and
             .head_repository.full_name == $repo and .path == ".github/workflows/fire-home-manager.yml"
           ' run.json > /dev/null
           number=$(jq -er '.run_number' run.json)

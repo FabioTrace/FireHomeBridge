@@ -1,28 +1,35 @@
 # Fire Home Bridge
 
-Aplicativo Android para escolher um launcher no Fire TV, acompanhar o funcionamento do HOME e gerenciar a memória. O repositório mantém o nome histórico ProjectivyBridge.
+[![Compilação e testes](https://github.com/FabioTrace/ProjectivyBridge/actions/workflows/fire-home-manager.yml/badge.svg?branch=main)](https://github.com/FabioTrace/ProjectivyBridge/actions/workflows/fire-home-manager.yml)
 
-**Em preparação · 4.0.1 (44)**
+Escolha qual launcher abrir com o botão **HOME** do Fire TV, confira o estado do serviço de Acessibilidade e gerencie os aplicativos em segundo plano. O Fire Home Bridge é um aplicativo Android. O repositório mantém o nome original **ProjectivyBridge**.
 
-A versão de referência para comparar os testes é a [prévia 4.0.0, compilação 14](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.0-build.14). A aprovação automática de uma compilação ainda exige validação no aparelho antes da publicação estável.
+## Baixar a prévia 4.0.1
 
-## Instalação
+**[Baixar APK](https://github.com/FabioTrace/ProjectivyBridge/releases/download/v4.0.1-build.16/FireHomeBridge-4.0.1.apk)** · **[Baixar instalador para Windows](https://github.com/FabioTrace/ProjectivyBridge/releases/download/v4.0.1-build.16/FireHomeBridge-4.0.1-Install.zip)** · [Notas e hashes SHA-256](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.1-build.16)
 
-1. Abra as [versões publicadas](https://github.com/FabioTrace/ProjectivyBridge/releases). Para testar uma compilação de desenvolvimento, use o artefato de uma [execução assinada](https://github.com/FabioTrace/ProjectivyBridge/actions/workflows/fire-home-manager.yml).
-2. Confira o SHA-256 do arquivo baixado. Para Windows com ADB, extraia o pacote que termina em `-Install.zip` e execute `INSTALAR-FIRE-HOME-BRIDGE.bat`. As [instruções](tools/windows/LEIA-ME.txt) explicam as permissões opcionais.
-3. Confira o launcher, o estado do Guard e o HOME no aparelho. Veja o [roteiro de validação](docs/VALIDACAO.md).
+Versão de teste · código 44 · [compilação 16](https://github.com/FabioTrace/ProjectivyBridge/actions/runs/50893256149) · [mudanças da versão](CHANGELOG.md)
 
-A 4.0.1 atualiza `com.firehome.manager` sem exigir a remoção da 4.0.0. A linha antiga `tv.dumbtv.home` usa outro pacote. Antes de migrar de uma versão antiga, desative o Guard anterior de forma controlada e confira o estado do alarme. Não apague dados durante a migração.
+A validação no Fire TV está pendente. O comportamento do HOME e da limpeza de memória varia conforme o aparelho, as permissões e a versão do sistema.
+
+### Instalar ou atualizar
+
+1. **Escolha um dos downloads.** Use o APK para instalar diretamente no Fire TV ou o pacote para Windows se preferir instalar pelo ADB. O ZIP já contém o mesmo APK. Confira o SHA-256 do arquivo escolhido.
+2. **Preserve a instalação atual.** Se já usa a 4.0.0, instale a 4.0.1 por cima dela. Ambas usam o pacote `com.firehome.manager`. Se ainda usa `tv.dumbtv.home`, pause o Guard antigo e confira a restauração do alarme antes de migrar.
+3. **No Windows**, extraia o ZIP, execute `INSTALAR-FIRE-HOME-BRIDGE.bat` e informe o IPv4 exibido pelo Fire TV. Veja as [instruções de instalação](tools/windows/LEIA-ME.txt) para configurar as permissões opcionais.
+4. **Na TV**, escolha o launcher, confira se o Guard está conectado e teste o HOME. O instalador preserva os serviços de Acessibilidade. Uma primeira instalação pode exigir configuração adicional.
+
+O launcher escolhido é instalado separadamente. Para testar esta prévia, siga o [roteiro de validação no aparelho](docs/VALIDACAO.md).
 
 ## Projeto
 
 | Diretório | Conteúdo |
 | --- | --- |
-| [app/src/main](app/src/main) | Manifesto, fontes Java e recursos Android |
-| [app/src/test](app/src/test) | Testes que rodam no JDK, sem emulador |
-| [tools/ci](tools/ci) | Conferência das fontes, testes, compilação e distribuição |
+| [app/src/main](app/src/main) | Código Java, manifesto e recursos Android |
+| [app/src/test](app/src/test) | Testes das regras de funcionamento |
+| [tools/ci](tools/ci) | Conferência das fontes, testes e geração dos pacotes |
 | [tools/windows](tools/windows) | Instalador ADB para Windows |
-| [config](config) | Impressão digital pública do certificado |
+| [config](config) | Referência do certificado e identificação da prévia |
 | [docs](docs) | Arquitetura, validação, manutenção e histórico |
 
-Consulte as [mudanças](CHANGELOG.md), a [arquitetura](docs/ARQUITETURA.md), a [rotina de manutenção](docs/MANUTENCAO.md) e os [avisos de terceiros](THIRD_PARTY_NOTICES.txt). O aplicativo não distribui launchers de terceiros no próprio pacote.
+[Arquitetura](docs/ARQUITETURA.md) · [Manutenção e distribuição](docs/MANUTENCAO.md) · [Versões anteriores](https://github.com/FabioTrace/ProjectivyBridge/releases) · [Avisos de terceiros](THIRD_PARTY_NOTICES.txt)

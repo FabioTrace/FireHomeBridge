@@ -1,6 +1,8 @@
 # Histórico de versões
 
-## 4.0.1 · código 44 · em preparação
+## 4.0.1 · código 44 · prévia
+
+[Compilação 16](https://github.com/FabioTrace/ProjectivyBridge/releases/tag/v4.0.1-build.16) · Validação no aparelho pendente
 
 - Organização das fontes Android, recursos, testes e ferramentas em pastas próprias.
 - Versão centralizada em ProductIdentity. O Actions confere a árvore do commit e gera o índice de fontes junto com o artefato.

@@ -1,7 +1,7 @@
 name: Fire Home Bridge
 on:
   push:
-    branches: [main, prepare/fire-home-4.0.1]
+    branches: [main]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -17,7 +17,7 @@ jobs:
       run:
         shell: pwsh
     env:
-      SIGN_BUILD: ${{ github.event_name != 'pull_request' && github.repository == 'FabioTrace/ProjectivyBridge' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/prepare/fire-home-4.0.1') }}
+      SIGN_BUILD: ${{ github.event_name != 'pull_request' && github.repository == 'FabioTrace/ProjectivyBridge' && github.ref == 'refs/heads/main' }}
     steps:
       - name: Obter a revisão exata do repositório SHA-256
         run: |
