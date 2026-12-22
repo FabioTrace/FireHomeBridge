@@ -7,7 +7,7 @@ public final class ProductIdentityTest {
         check("com.firehome.manager".equals(ProductIdentity.ANDROID_APPLICATION_ID), "independent Android application ID");
         check(ProductIdentity.VERSION.matches("[0-9]+[.][0-9]+[.][0-9]+"), "human release version is canonical");
         check(ProductIdentity.VERSION.equals(ProductIdentity.VERSION_NAME), "Android versionName matches canonical release version");
-        check(ProductIdentity.VERSION_CODE > 44, "versionCode advances from 4.0.1");
+        check(ProductIdentity.VERSION_CODE > 45, "versionCode advances from 4.0.2");
         check("FireHomeBridge".equals(ProductIdentity.LOG_TAG), "independent log tag");
         check(("FireHomeBridge/" + ProductIdentity.VERSION).equals(ProductIdentity.USER_AGENT), "user-agent matches public version");
         System.out.println("ProductIdentityTest: OK");

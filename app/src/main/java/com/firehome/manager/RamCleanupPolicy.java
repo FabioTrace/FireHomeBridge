@@ -179,6 +179,15 @@ final class RamCleanupPolicy {
         return desired;
     }
 
+    static boolean underPressure(boolean lowMemory, long available, long floor) {
+        return lowMemory || available <= floor;
+    }
+
+    static boolean stillEligible(int importance, int previousTier, boolean worker) {
+        int current = classifyTier(importance);
+        return !worker && current >= 0 && current <= previousTier;
+    }
+
     static int classifyTier(int minImportance) {
         if (minImportance < IMPORTANCE_SERVICE) return -1;
         if (minImportance >= IMPORTANCE_CACHED) return TIER_CACHED;

@@ -94,7 +94,13 @@ final class RamGuardian {
     private static volatile String lastUserAppPkg;
     private static volatile long lastAutoRunElapsedMs;
     private static volatile long lastEvaluateElapsedMs;
-    private static volatile boolean checkScheduled;
+    private static final RamWorkGate WORK = new RamWorkGate();
+    private static volatile String followUp = "Aguardando limpeza automática";
+
+    static void navigationChanged(boolean busy) { WORK.navigationChanged(busy); }
+    static long navigationSnapshot() { return WORK.snapshot(); }
+    static boolean canContinue(long ticket) { return WORK.current(ticket); }
+    static String followUpSummary() { return followUp; }
 
     private RamGuardian() { }
 
@@ -110,6 +116,7 @@ final class RamGuardian {
         context.getApplicationContext()
                 .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
                 .edit().putBoolean(KEY_AUTO_ENABLED, enabled).apply();
+        if (!enabled) WORK.invalidate();
     }
 
     /** Apps que o usuário escolheu proteger: nunca entram em limpeza automática nem manual. */
@@ -131,6 +138,7 @@ final class RamGuardian {
             context.getApplicationContext()
                     .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
                     .edit().putStringSet(KEY_USER_PROTECTED, next).apply();
+            WORK.invalidate();
         }
     }
 
@@ -149,6 +157,7 @@ final class RamGuardian {
             context.getApplicationContext()
                     .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
                     .edit().putInt(KEY_KEEP_WARM_MIN, next).apply();
+            WORK.invalidate();
         }
         return next;
     }
@@ -243,29 +252,6 @@ final class RamGuardian {
             return true;
         }
         return proc.importance < RamCleanupPolicy.IMPORTANCE_CACHED && RamCleanupPolicy.isChannelSyncPackage(pkg);
-    }
-
-    /** Revalidates worker activity immediately before cleanup; uncertainty fails closed. */
-    static boolean hasActiveWorkerPackageNow(ActivityManager am, String pkg) {
-        if (am == null || pkg == null) return true;
-        // Android 10+ commonly hides other applications' process/reason details from
-        // ordinary apps. Protect the known channel-sync packages rather than guessing.
-        if (Build.VERSION.SDK_INT > 28) return RamCleanupPolicy.isChannelSyncPackage(pkg);
-        try {
-            List<ActivityManager.RunningAppProcessInfo> running = am.getRunningAppProcesses();
-            if (running == null) return true;
-            for (ActivityManager.RunningAppProcessInfo proc : running) {
-                if (proc == null || proc.pkgList == null) continue;
-                boolean belongsToPackage = false;
-                for (String processPkg : proc.pkgList) {
-                    if (pkg.equals(processPkg)) { belongsToPackage = true; break; }
-                }
-                if (belongsToPackage && isActiveWorkerProcess(proc, pkg)) return true;
-            }
-            return false;
-        } catch (Throwable ignored) {
-            return true;
-        }
     }
 
     static List<String> collectIdleBackgroundPackages(Context app, long keepWarmMs) {
@@ -398,6 +384,7 @@ final class RamGuardian {
             return;
         }
         lastUserAppPkg = pkg;
+        WORK.invalidate();
         context.getApplicationContext()
                 .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_LAST_USER_APP, pkg).apply();
@@ -440,35 +427,34 @@ final class RamGuardian {
     }
 
     static void scheduleAfterHome(Context context) {
-        if (context == null || !RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)
-                || !isAutoEnabled(context)) return;
-        final Context app = context.getApplicationContext();
-        long now = SystemClock.elapsedRealtime();
-        if (lastAutoRunElapsedMs > 0L && now - lastAutoRunElapsedMs < AUTO_COOLDOWN_MS) return;
-        if (checkScheduled) return;
-        checkScheduled = true;
-        MAIN.postDelayed(() -> {
-            checkScheduled = false;
-            WORKER.execute(() -> evaluateAndTrim(app, "HOME"));
-        }, HOME_DELAY_MS);
+        schedule(context, "HOME", HOME_DELAY_MS);
     }
 
     static void onSystemTrimMemory(Context context, int level) {
-        if (context == null || !RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)
-                || !isAutoEnabled(context)) return;
         boolean realPressure = (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW
                 && level < ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN)
                 || level >= ComponentCallbacks2.TRIM_MEMORY_MODERATE;
-        if (!realPressure) return;
-        final Context app = context.getApplicationContext();
+        if (realPressure) schedule(context, "Sistema", 300L);
+    }
+
+    private static void schedule(Context context, String trigger, long delay) {
+        if (context == null || !RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)
+                || !isAutoEnabled(context)) return;
         long now = SystemClock.elapsedRealtime();
         if (lastAutoRunElapsedMs > 0L && now - lastAutoRunElapsedMs < AUTO_COOLDOWN_MS) return;
-        if (checkScheduled) return;
-        checkScheduled = true;
+        long ticket = WORK.reserve();
+        if (ticket < 0L) return;
+        Context app = context.getApplicationContext();
         MAIN.postDelayed(() -> {
-            checkScheduled = false;
-            WORKER.execute(() -> evaluateAndTrim(app, "Sistema"));
-        }, 300L);
+            if (!WORK.current(ticket)) return;
+            WORKER.execute(() -> {
+                try {
+                    if (WORK.current(ticket)) evaluateAndTrim(app, trigger, ticket);
+                } finally {
+                    WORK.release(ticket);
+                }
+            });
+        }, delay);
     }
 
     static boolean hasUsageAccess(Context context) {
@@ -483,7 +469,7 @@ final class RamGuardian {
         }
     }
 
-    private static RamVerification readProcesses(ActivityManager am, List<String> targets) {
+    private static RamVerification readProcesses(ActivityManager am, List<String> targets, String candidate, int tier) {
         RamVerification sample = new RamVerification(targets);
         if (am == null || targets.isEmpty()) return sample;
         List<ActivityManager.RunningAppProcessInfo> current;
@@ -494,22 +480,28 @@ final class RamGuardian {
         for (ActivityManager.RunningAppProcessInfo proc : current) {
             if (proc == null) sample.observe(-1, false, null);
             else if (proc.uid != ownUid) {
-                sample.observe(proc.pid,
-                        proc.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE,
-                        proc.pkgList);
+                boolean background = proc.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE;
+                // Shared processes already fail closed in observe(). Combine worker and PID
+                // checks for a single candidate in the same last-moment process snapshot.
+                if (candidate != null && proc.pkgList != null && proc.pkgList.length == 1
+                        && candidate.equals(proc.pkgList[0])) {
+                    background = RamCleanupPolicy.stillEligible(proc.importance, tier,
+                            isActiveWorkerProcess(proc, candidate));
+                }
+                sample.observe(proc.pid, background, proc.pkgList);
             }
         }
         return sample;
     }
 
-    static Set<Integer> snapshotBackgroundPids(ActivityManager am, String pkg) {
-        return readProcesses(am, Collections.singletonList(pkg)).eligiblePids(pkg);
+    static Set<Integer> snapshotBackgroundPids(ActivityManager am, String pkg, int tier) {
+        return readProcesses(am, Collections.singletonList(pkg), pkg, tier).eligiblePids(pkg);
     }
 
     static String verifySent(ActivityManager am, List<String> sent, Map<String, Set<Integer>> before) {
         if (Build.VERSION.SDK_INT >= 29) return "Apps com solicitação enviada: " + sent.size()
                 + " (PID não verificável na API 29+)";
-        RamVerification.Report report = readProcesses(am, sent).report(sent, before);
+        RamVerification.Report report = readProcesses(am, sent, null, -1).report(sent, before);
         for (String pkg : report.restarted) rememberAutoRestarted(pkg);
         return report.summary();
     }
@@ -539,7 +531,9 @@ final class RamGuardian {
         final long pssKb;
         final long metric;
         final int tier;
-        BgTarget(String packageName, long pssKb, long metric, int tier) {
+        final Set<Integer> pids;
+        BgTarget(String packageName, long pssKb, long metric, int tier, Set<Integer> pids) {
+            this.pids = pids;
             this.packageName = packageName;
             this.pssKb = pssKb;
             this.metric = metric;
@@ -577,7 +571,7 @@ final class RamGuardian {
         }
     }
 
-    private static void evaluateAndTrim(Context app, String triggerSource) {
+    private static void evaluateAndTrim(Context app, String triggerSource, long ticket) {
         if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             app.getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE).edit()
                     .putString(KEY_LAST_ACTION, "Monitoramento passivo: Android 14+ bloqueia encerramento de processos de outros aplicativos.")
@@ -604,7 +598,7 @@ final class RamGuardian {
 
         long total = before.totalMem;
         long pressureFloor = RamCleanupPolicy.computePressureFloorBytes(total, before.threshold);
-        boolean needsTrim = before.lowMemory || before.availMem <= pressureFloor;
+        boolean needsTrim = RamCleanupPolicy.underPressure(before.lowMemory, before.availMem, pressureFloor);
         if (!needsTrim) return;
         if (lastEvaluateElapsedMs > 0L && nowElapsed - lastEvaluateElapsedMs < EVALUATE_MIN_INTERVAL_MS) return;
         lastEvaluateElapsedMs = nowElapsed;
@@ -678,7 +672,7 @@ final class RamGuardian {
                 candidateImps.add(Integer.valueOf(proc.importance));
             }
 
-            if (candidatePids.isEmpty()) return;
+            if (candidatePids.isEmpty() || !WORK.current(ticket)) return;
             int[] pids = new int[candidatePids.size()];
             for (int i = 0; i < pids.length; i++) pids[i] = candidatePids.get(i).intValue();
 
@@ -688,6 +682,7 @@ final class RamGuardian {
             if (memInfos == null || memInfos.length != pids.length) return;
 
             Map<String, Long> byPkg = new HashMap<>();
+            Map<String, Set<Integer>> measured = new HashMap<>();
             Map<String, Integer> lruByPkg = new HashMap<>();
             Map<String, Integer> impByPkg = new HashMap<>();
             for (int i = 0; i < pids.length; i++) {
@@ -696,6 +691,7 @@ final class RamGuardian {
                 int pss = mi.getTotalPss();
                 if (pss <= 0) continue;
                 String pkg = candidatePkgs.get(i);
+                measured.computeIfAbsent(pkg, k -> new HashSet<>()).add(pids[i]);
                 int lru = candidateLrus.get(i).intValue();
                 int imp = candidateImps.get(i).intValue();
                 Long prev = byPkg.get(pkg);
@@ -719,7 +715,7 @@ final class RamGuardian {
                     continue;
                 }
                 totalPotentialPssKb += pssKb;
-                targets.add(new BgTarget(pkg, pssKb, minLru, RamCleanupPolicy.classifyTier(minImp)));
+                targets.add(new BgTarget(pkg, pssKb, minLru, RamCleanupPolicy.classifyTier(minImp), measured.get(pkg)));
             }
             if (!before.lowMemory && totalPotentialPssKb < RamCleanupPolicy.MIN_USEFUL_CYCLE_RECLAIM_KB) {
                 return;
@@ -747,7 +743,7 @@ final class RamGuardian {
                     continue;
                 }
                 int tier = isAmazonFamily(pkg) ? RamCleanupPolicy.TIER_BACKGROUND : RamCleanupPolicy.TIER_CACHED;
-                targets.add(new BgTarget(pkg, 0L, i, tier));
+                targets.add(new BgTarget(pkg, 0L, i, tier, Collections.emptySet()));
             }
             Collections.sort(targets, new Comparator<BgTarget>() {
                 @Override public int compare(BgTarget a, BgTarget b) {
@@ -758,9 +754,12 @@ final class RamGuardian {
             });
         }
 
-        if (targets.isEmpty()) return;
-
-        lastAutoRunElapsedMs = nowElapsed;
+        if (targets.isEmpty() || !WORK.current(ticket) || !isAutoEnabled(app) || !hasUsageAccess(app)) return;
+        // Usage/PSS collection can outlast a short pressure spike.
+        try { am.getMemoryInfo(before); }
+        catch (RuntimeException unavailable) { return; }
+        pressureFloor = RamCleanupPolicy.computePressureFloorBytes(before.totalMem, before.threshold);
+        if (!RamCleanupPolicy.underPressure(before.lowMemory, before.availMem, pressureFloor)) return;
         final List<String> attempted = new ArrayList<>();
         final Map<String, Set<Integer>> pidsBeforeSnapshot = new HashMap<>();
         final Set<String> killThrewSet = new HashSet<>();
@@ -772,22 +771,16 @@ final class RamGuardian {
         for (int i = 0; i < limit; i++) {
             BgTarget item = targets.get(i);
             String pkg = item.packageName;
-            // A job/card sync can begin after the initial process scan. Re-check it at the
-            // last responsible moment; if process state cannot be read, skip this package.
-            if (hasActiveWorkerPackageNow(am, pkg)) {
-                Log.i(ProductIdentity.LOG_TAG, "ramGuardian: limpeza ignorada; worker ativo ou estado indisponível pkg=" + pkg);
-                continue;
-            }
+            if (!WORK.current(ticket) || !isAutoEnabled(app)) break;
+            if (isLastProtectedUserApp(pkg, protectedLastApp)) continue;
             if (Build.VERSION.SDK_INT <= 28) {
-                Set<Integer> currentPids = snapshotBackgroundPids(am, pkg);
-                if (currentPids.isEmpty()) continue;
-                pidsBeforeSnapshot.put(pkg, new HashSet<>(currentPids));
-            }
-            // Narrow the race further: a channel refresh may start while PID state is sampled.
-            if (hasActiveWorkerPackageNow(am, pkg)) {
-                Log.i(ProductIdentity.LOG_TAG, "ramGuardian: worker iniciou durante revalidação; pacote preservado=" + pkg);
+                Set<Integer> currentPids = snapshotBackgroundPids(am, pkg, item.tier);
+                if (!RamVerification.unchanged(item.pids, currentPids)) continue;
+                pidsBeforeSnapshot.put(pkg, currentPids);
+            } else if (RamCleanupPolicy.isChannelSyncPackage(pkg)) {
                 continue;
             }
+            if (!WORK.current(ticket)) break;
             attempted.add(pkg);
             try {
                 am.killBackgroundProcesses(pkg);
@@ -802,6 +795,7 @@ final class RamGuardian {
             }
         }
         if (attempted.isEmpty()) return;
+        lastAutoRunElapsedMs = SystemClock.elapsedRealtime();
 
         Log.i(ProductIdentity.LOG_TAG, "ramGuardian: trim=" + triggerSource
                 + " avail=" + formatBytes(before.availMem)
@@ -812,9 +806,37 @@ final class RamGuardian {
 
         final long availBefore = before.availMem;
         final String protectedSnapshot = protectedLastApp;
+        if (!sent.isEmpty()) {
+            followUp = "Aguardando segunda leitura";
+            long started = SystemClock.elapsedRealtime();
+            MAIN.postDelayed(() -> WORKER.execute(() -> observeLater(app, am, sent, pidsBeforeSnapshot,
+                    availBefore, started, ticket)), 25_000L);
+        } else {
+            followUp = "Nenhuma solicitação enviada";
+        }
         MAIN.postDelayed(() -> WORKER.execute(() ->
                 verifyPostTrim(app, am, triggerSource, sent, pidsBeforeSnapshot, killThrewSet, availBefore, protectedSnapshot)),
                 VERIFY_DELAY_MS);
+    }
+
+    // One passive follow-up per actual batch, before the next 30 s cooldown can end.
+    // A new PID at this point can be an intentional reopen. Never add a restart strike here.
+    private static void observeLater(Context app, ActivityManager am, List<String> sent,
+            Map<String, Set<Integer>> before, long available, long started, long ticket) {
+        if (!WORK.current(ticket) || !isAutoEnabled(app)) {
+            followUp = "Comparação interrompida após mudança de app ou configuração";
+            return;
+        }
+        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        try { am.getMemoryInfo(info); }
+        catch (RuntimeException unavailable) { followUp = "RAM indisponível para comparação"; return; }
+        String processes = Build.VERSION.SDK_INT <= 28
+                ? " · " + readProcesses(am, sent, null, -1).report(sent, before).summary() : "";
+        long seconds = (SystemClock.elapsedRealtime() - started) / 1000L;
+        followUp = WORK.current(ticket)
+                ? "Após " + seconds + " s · RAM disponível " + formatBytes(info.availMem)
+                    + " · variação " + signedBytes(info.availMem - available) + processes
+                : "Comparação interrompida por navegação";
     }
 
     private static void recordRecentKill(String pkg, long nowElapsed) {

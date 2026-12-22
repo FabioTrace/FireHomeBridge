@@ -6,11 +6,21 @@ O projeto usa Java e recursos Android nativos. O manifesto declara o pacote `com
 
 - **ManagerActivity** apresenta a interface para controle remoto, o diagnóstico e as configurações.
 - **Guard** é o serviço de Acessibilidade. Coordena os eventos do HOME e o ciclo de vida do HomeLogcatWatcher. A disponibilidade dos sinais depende das permissões, da conexão do serviço e do sistema.
-- **HomeLogParser, ReaderSession, HomeRequestGate, HomeLaunchPolicy e HomeEvidence** separam interpretação de eventos, validação de sessão, deduplicação, tentativas de abertura e confirmação do destino. Os testes dessas regras rodam sem o Android.
+- **HomeLogParser, ReaderSession, HomeRequestGate, HomeTransaction, HomeLaunchPolicy e HomeEvidence** separam interpretação de eventos, validação de sessão, deduplicação, tentativas de abertura e confirmação do destino. Os testes dessas regras rodam sem o Android.
 - **AlarmConfig, AlarmRecovery e AlarmTuning** controlam o ajuste opcional de alarme na API 28. Ele afeta uma configuração global e requer permissão especial. O registro local guarda os valores anterior e aplicado. Na restauração, o app confere o valor atual e preserva o registro em caso de conflito ou falha de leitura.
 - **Keeper e BootReceiver** atendem ao caminho legado abaixo da API 28. Nas APIs seguintes, o sistema é responsável por conectar o serviço de Acessibilidade.
 - **LauncherCatalog, LauncherController e ApkProvider** atendem à seleção de launcher e ao envio de um APK escolhido para o instalador do Android.
-- **RamGuardian, RamCleanupPolicy e RamVerification** coordenam o diagnóstico e a seleção de processos em segundo plano, com proteções para apps em uso e serviços essenciais. Restrições do sistema podem limitar a limpeza.
+- **RamGuardian, RamCleanupPolicy, RamWorkGate e RamVerification** coordenam o diagnóstico e a seleção de processos em segundo plano, com proteções para apps em uso e serviços essenciais. Restrições do sistema podem limitar a limpeza.
+
+## Do HOME à avaliação de memória
+
+O Guard só substitui o trabalho anterior depois que o filtro aceita um sinal. Os intervalos de 75 ms para repetição e 1.500 ms para a janela que segue um sinal antecipado continuam independentes. A solicitação tem até seis tentativas e expira em 9 s. A ativação da tela pode retomar uma tentativa vencida dentro do mesmo limite. As novas tentativas na API 28 dependem do ajuste de alarme.
+
+A chegada do launcher inicia duas verificações, após 450 ms e mais 1.100 ms. Uma atualização com o launcher já à frente usa uma verificação. A recuperação exige uma nova observação do HOME do sistema nos eventos de uso. O filtro permite até três recuperações em 10 s. Uma consulta sem resultado permanece inconclusiva. Os tempos de entrega usam o relógio monotônico. A consulta de uso usa o relógio civil a partir da chegada observada. Os contadores e tempos de consulta são locais à sessão do Guard.
+
+Uma nova transição invalida tarefas de limpeza pendentes. A limpeza após o HOME exige chegada observada e conclusão da verificação. O modo automático confere a pressão antes de selecionar candidatos e antes do lote. Até a API 28, uma leitura por candidato reúne PID, prioridade e atividade de sincronização no momento da revalidação automática. A limpeza manual também compara o conjunto de PIDs antes e depois da medição de memória.
+
+O lote automático mantém a verificação após 4 s. Se houve envio, o app agenda uma única leitura adicional para cerca de 25 s após o lote. Uma nova navegação detectada invalida a comparação. Essa leitura não encerra apps e não amplia o tempo de proteção por retorno de processos. A partir da API 29, a leitura adicional mostra somente a RAM do sistema. Na API 34 ou superior, o monitoramento permanece passivo.
 
 ## Privacidade
 
