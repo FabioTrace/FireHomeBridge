@@ -1,5 +1,15 @@
 # Histórico de versões
 
+## 4.0.2 · código 45 · prévia
+
+- A limpeza manual e a automática conferem o lote com uma consulta de processos. O resultado separa ausência, mesmo PID, novo PID, prioridade elevada e leitura inconclusiva. A variação de RAM é do aparelho inteiro.
+- O HOME distingue o launcher principal, o de recuperação e uma abertura sem confirmação. Uma leitura sem destino não gera confirmação nem aciona a limpeza por chegada.
+- O leitor descarta sinais de sessões encerradas. Os estados de leitura e as medições em andamento ficam na memória da sessão.
+- No Android 9, o Guard acompanha mudanças do alarme enquanto está conectado. As notificações apenas atualizam o estado.
+- Uma mudança de versão do sistema gera um aviso local para revisar permissões e testar HOME. A referência inicial é registrada ao abrir o gerenciador pela primeira vez nesta versão.
+
+A validação no aparelho está pendente. A versão mantém os limites da limpeza e os intervalos das tentativas de HOME.
+
 ## 4.0.1 · código 44 · prévia
 
 [Compilação 16](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.1-build.16) · Validação no aparelho pendente

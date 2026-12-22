@@ -94,6 +94,11 @@ public final class ManagerActivity extends Activity {
     private TextView globalStatus;
     private TextView headerSubtitle;
     private TextView homeEngineStateValue;
+    private static final String SYSTEM_REVISION = "observed_system_revision";
+    private boolean revisionChanged;
+    private TextView readerValue;
+    private TextView outcomeValue;
+    private TextView alarmStateValue;
     private TextView homeRamValue;
     private TextView homeLatencyValue;
     private TextView homeAutoCleanupValue;
@@ -158,10 +163,7 @@ public final class ManagerActivity extends Activity {
     private Button batchCleanupButton;
     private LinearLayout processResults;
     private final List<ProcessCandidate> currentCandidates = new ArrayList<>();
-    private final Set<String> autoRestartedPackages = new HashSet<>();
 
-    private long lastRamBeforeCleanup = -1L;
-    private long lastRamAfterCleanup = -1L;
     private long cpuPreviousWallMs = -1L;
     private long cpuPreviousMs = -1L;
     private double latestProcessCpuPercent = -1.0;
@@ -218,6 +220,10 @@ public final class ManagerActivity extends Activity {
         super.onCreate(state);
         applyImmersiveUi();
         history = getSharedPreferences("manager_history", MODE_PRIVATE);
+        SharedPreferences controls = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE);
+        String baseline = controls.getString(SYSTEM_REVISION, null);
+        if (baseline == null) controls.edit().putString(SYSTEM_REVISION, systemRevision()).apply();
+        else revisionChanged = !baseline.equals(systemRevision());
         syncPendingApkFromDisk();
         logEvent("Gerenciador aberto (v" + APP_VERSION + ")");
         buildShell();
@@ -444,6 +450,9 @@ public final class ManagerActivity extends Activity {
         globalStatus = null;
         headerSubtitle = null;
         homeEngineStateValue = null;
+        readerValue = null;
+        outcomeValue = null;
+        alarmStateValue = null;
         homeRamValue = null;
         homeLatencyValue = null;
         homeAutoCleanupValue = null;
@@ -883,6 +892,9 @@ public final class ManagerActivity extends Activity {
             headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
         }
         homeEngineStateValue = null;
+        readerValue = null;
+        outcomeValue = null;
+        alarmStateValue = null;
         homeRamValue = null;
         homeLatencyValue = null;
         homeAutoCleanupValue = null;
@@ -920,6 +932,10 @@ public final class ManagerActivity extends Activity {
     }
 
     private void refreshDynamicStatus() {
+        if (readerValue != null) readerValue.setText(watcherState(
+                getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)));
+        if (outcomeValue != null) outcomeValue.setText(Guard.lastHomeOutcome());
+        if (alarmStateValue != null) alarmStateValue.setText(alarmState());
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
             headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
@@ -1060,9 +1076,13 @@ public final class ManagerActivity extends Activity {
         addLine(device, "Launcher de recuperação", fallback == null ? "Não definido (usa tela Amazon)" : fallback.label);
         addLine(device, "Aparelho / Mecanismo", safe(Build.MODEL) + " · " + mechanismName());
         homeEngineStateValue = addLine(device, "Estado do motor HOME", homeEngineState());
-        addLine(device, "Sinal READ_LOGS", watcherState(homeControls));
-        homeLatencyValue = addLine(device, "HOME → " + active.label, homeLatencySummary());
-        addLine(device, "Aceleração HOME", homeAccelerationState());
+        readerValue = addLine(device, "Sinal READ_LOGS", watcherState(homeControls));
+        if (Build.VERSION.SDK_INT >= 28) {
+            outcomeValue = addLine(device, "Última solicitação HOME", Guard.lastHomeOutcome());
+        }
+        homeLatencyValue = addLine(device, "Última janela medida", homeLatencySummary());
+        addLine(device, "Aceleração HOME", AlarmTuning.describe(this));
+        if (revisionChanged) addLine(device, "Sistema atualizado", "Confira HOME e permissões em Configurações");
         homeOverrideValue = addLine(device, "Concorrência Override", overrideContentionSummary());
         addDivider(device);
         addButton(device, "Gerenciar Launchers & APKs", () -> showPage("LAUNCHERS"), false);
@@ -1706,7 +1726,7 @@ public final class ManagerActivity extends Activity {
         LinearLayout render = card();
         addCardHeader(render, "Latência e fluidez", "Redirecionamento HOME e teste de 20 s");
         perfFrameValue = addMetricLine(render, "Quadros lentos da interface", "Coletando…");
-        perfHomeLatencyValue = addLine(render, "Último HOME → launcher", homeLatencySummary());
+        perfHomeLatencyValue = addLine(render, "Última janela medida após HOME", homeLatencySummary());
         perfHomeAverageValue = addLine(render, "Média HOME → launcher", homeAverageSummary());
         addDivider(render);
         benchmarkValue = text(history.getString("last_benchmark", "Nenhum teste executado nesta instalação."), 12, MUTED, false);
@@ -2084,7 +2104,7 @@ public final class ManagerActivity extends Activity {
                             int minImp = minImpByPkg.containsKey(chosen) ? minImpByPkg.get(chosen).intValue() : RamCleanupPolicy.IMPORTANCE_SERVICE;
                             boolean isAmazonFamily = RamCleanupPolicy.isAmazonFamily(chosen);
                             boolean isLastApp = chosen.equals(lastProtectedApp);
-                            boolean knownRestart = autoRestartedPackages.contains(chosen) || RamGuardian.isAutoRestarted(chosen);
+                            boolean knownRestart = RamGuardian.isAutoRestarted(chosen);
                             boolean workerActive = Boolean.TRUE.equals(activeWorkerMap.get(chosen));
                             boolean restartProne = !RamCleanupPolicy.isBatchSafeCandidate(minImp, isAmazonFamily, isLastApp, knownRestart, workerActive);
                             String label = String.valueOf(getPackageManager().getApplicationLabel(packageInfo.applicationInfo));
@@ -2123,7 +2143,7 @@ public final class ManagerActivity extends Activity {
                 for (String pkg : idlePackages) {
                     if (isProtectedCriticalPackage(pkg, protectedHelpers) || protectedRecent.contains(pkg) || pkg.equals(lastProtectedApp)) continue;
                     if (RamGuardian.isAmazonProtected(pkg)
-                            || autoRestartedPackages.contains(pkg) || RamGuardian.isAutoRestarted(pkg)) continue;
+                            || RamGuardian.isAutoRestarted(pkg)) continue;
                     try {
                         PackageInfo packageInfo = getPackageManager().getPackageInfo(pkg, 0);
                         if (!RamGuardian.isCleanupEligibleApp(getPackageManager(), packageInfo)) continue;
@@ -2294,10 +2314,6 @@ public final class ManagerActivity extends Activity {
         row.addView(actions, actionsLp);
     }
 
-    private long measureCurrentBackgroundPss(ActivityManager am, String packageName) {
-        return RamGuardian.measureBackgroundPss(am, packageName);
-    }
-
     private void confirmEndBackgroundPackage(ProcessCandidate candidate) {
         if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             setGlobalNotice("Limpeza de processos de outros apps não é permitida pelo Android 14/API 34 ou superior.");
@@ -2402,8 +2418,10 @@ public final class ManagerActivity extends Activity {
             }
             String lastProtectedApp = RamGuardian.getLastProtectedUserApp(this);
             ActivityManager.MemoryInfo before = new ActivityManager.MemoryInfo();
-            try { am.getMemoryInfo(before); lastRamBeforeCleanup = before.availMem; }
-            catch (Throwable ignored) { lastRamBeforeCleanup = -1L; }
+            long available = -1L;
+            try { am.getMemoryInfo(before); available = before.availMem; }
+            catch (RuntimeException ignored) { }
+            final long lastRamBeforeCleanup = available;
 
             final List<String> requestedPkgs = new ArrayList<>();
             final List<String> requestFailedPkgs = new ArrayList<>();
@@ -2424,12 +2442,12 @@ public final class ManagerActivity extends Activity {
                     if (appInfo == null) continue;
                     if (!RamGuardian.isCleanupEligibleApp(getPackageManager(), packageInfo)) continue;
 
+                    long currentPss = 0L;
                     if (Build.VERSION.SDK_INT <= 28) {
                         Set<Integer> beforeSet = RamGuardian.snapshotBackgroundPids(am, candidate.packageName);
-                        long currentPss = measureCurrentBackgroundPss(am, candidate.packageName);
+                        currentPss = RamGuardian.measureBackgroundPss(am, beforeSet);
                         if (currentPss <= 0L || beforeSet.isEmpty()) continue;
                         pidsBefore.put(candidate.packageName, beforeSet);
-                        revalidatedPssKb += currentPss;
                     }
                     // Re-check after package/PID/PSS inspection so a sync started during
                     // validation is not interrupted by the manual cleanup action.
@@ -2440,6 +2458,7 @@ public final class ManagerActivity extends Activity {
                     }
                     am.killBackgroundProcesses(candidate.packageName);
                     requestedPkgs.add(candidate.packageName);
+                    revalidatedPssKb += currentPss;
                 } catch (Throwable failure) {
                     requestFailedPkgs.add(candidate.packageName);
                     Log.w(ProductIdentity.LOG_TAG, "Solicitação manual de encerramento falhou: " + candidate.packageName, failure);
@@ -2467,60 +2486,22 @@ public final class ManagerActivity extends Activity {
                 main.postDelayed(() -> {
                     if (isFinishing() || runId != cleanupGeneration || !"DESEMPENHO".equals(currentPage)) return;
                     workerExecutor.execute(() -> {
-                        int confirmed = 0;
-                        int immune = 0;
-                        int rebound = 0;
-                        int unverifiable = 0;
-                        final boolean pidVerified = Build.VERSION.SDK_INT <= 28;
-                        if (pidVerified) {
-                            for (String pkg : requestedPkgs) {
-                                Set<Integer> beforeSet = pidsBefore.get(pkg);
-                                Set<Integer> afterSet = RamGuardian.snapshotBackgroundPids(am, pkg);
-                                boolean hadBefore = beforeSet != null && !beforeSet.isEmpty();
-                                boolean hasAfter = !afterSet.isEmpty();
-                                boolean samePid = false;
-                                if (hadBefore && hasAfter) {
-                                    for (Integer p : afterSet) {
-                                        if (beforeSet.contains(p)) { samePid = true; break; }
-                                    }
-                                }
-                                int outcome = RamCleanupPolicy.classifyKillOutcome(hadBefore, hasAfter, samePid, false);
-                                if (outcome == RamCleanupPolicy.KILL_CONFIRMED) confirmed++;
-                                else if (outcome == RamCleanupPolicy.KILL_IMMUNE_SAME_PID) immune++;
-                                else if (outcome == RamCleanupPolicy.KILL_REBOUND_NEW_PID) {
-                                    rebound++;
-                                    autoRestartedPackages.add(pkg);
-                                    RamGuardian.rememberAutoRestarted(pkg);
-                                } else if (outcome == RamCleanupPolicy.KILL_NOT_VERIFIABLE) {
-                                    unverifiable++;
-                                }
-                            }
-                        }
+                        final String observation = RamGuardian.verifySent(am, requestedPkgs, pidsBefore);
                         ActivityManager.MemoryInfo after = new ActivityManager.MemoryInfo();
                         long afterAvail = -1L;
                         try { am.getMemoryInfo(after); afterAvail = after.availMem; }
                         catch (Throwable ignored) { }
-                        final int fConfirmed = confirmed;
-                        final int fImmune = immune;
-                        final int fRebound = rebound;
-                        final int fUnverifiable = unverifiable;
-                        final long finalAfter = afterAvail;
+                        final long lastRamAfterCleanup = afterAvail;
                         main.post(() -> {
                             if (isFinishing() || runId != cleanupGeneration || !"DESEMPENHO".equals(currentPage)) return;
-                            lastRamAfterCleanup = finalAfter;
                             if (processCleanupResult != null) {
-                                String pidSummary = pidVerified
-                                        ? fConfirmed + "/" + finalRequested + " PID(s) ausente(s) após solicitação"
-                                        + (fImmune > 0 ? " · " + fImmune + " mantido(s) pelo sistema" : "")
-                                        + (fRebound > 0 ? " · " + fRebound + " rebote(s) detectado(s)" : "")
-                                        + (fUnverifiable > 0 ? " · " + fUnverifiable + " não verificável(is)" : "")
-                                        : finalRequested + " solicitação(ões) enviada(s) (PID não verificável no API 29+)";
+                                String pidSummary = observation;
                                 if (finalFailed > 0) pidSummary += " · " + finalFailed + " falha(s)";
                                 if (finalProtectedWorkers > 0) pidSummary += " · " + finalProtectedWorkers + " sync(s) protegida(s)";
                                 if (lastRamBeforeCleanup >= 0L && lastRamAfterCleanup >= 0L) {
                                     long delta = lastRamAfterCleanup - lastRamBeforeCleanup;
                                     processCleanupResult.setTextColor(delta >= 0L ? OK : WARN);
-                                    processCleanupResult.setText(pidSummary + " · antes "
+                                    processCleanupResult.setText(pidSummary + " · RAM disponível antes "
                                             + formatBytes(lastRamBeforeCleanup) + " · depois " + formatBytes(lastRamAfterCleanup)
                                             + " · variação: " + signedBytes(delta));
                                 } else {
@@ -2677,15 +2658,25 @@ public final class ManagerActivity extends Activity {
         addLine(detectorCard, "Launcher ativo", active.label + " (" + active.packageName + ")");
         addLine(detectorCard, "Mecanismo HOME", homeEngineState());
         addLine(detectorCard, "Detector antecipado (READ_LOGS)", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Permissão concedida" : "Aguardando ADB"));
-        addLine(detectorCard, "Leitor de eventos do Guard", watcherState(homeControls));
-        addLine(detectorCard, "TYPE_WINDOWS_CHANGED", windowsChanged ? "Ativo (experimental)" : "Somente diagnóstico");
-        addLine(detectorCard, "Alarme HOME", AlarmTuning.describe(this));
+        readerValue = addLine(detectorCard, "Leitor de eventos do Guard", watcherState(homeControls));
+        addLine(detectorCard, "TYPE_WINDOWS_CHANGED",
+                (windowsChanged ? "Teste solicitado" : "Somente diagnóstico")
+                + (Guard.observedWindowChange() ? " · observado nesta sessão" : " · sem evento confirmado"));
+        alarmStateValue = addLine(detectorCard, "Alarme HOME", alarmState());
+        if (revisionChanged) {
+            addLine(detectorCard, "Versão do sistema mudou",
+                    "Teste HOME, confira o Guard e as permissões antes de dispensar este aviso.");
+            addButton(detectorCard, "Dispensar aviso desta versão do sistema", () -> {
+                homeControls.edit().putString(SYSTEM_REVISION, systemRevision()).apply();
+                revisionChanged = false;
+                showPage("CONFIGURAÇÕES");
+            }, false);
+        }
         settingsOverrideValue = addLine(detectorCard, "Concorrência Override", overrideContentionSummary());
         addDivider(detectorCard);
         addButton(detectorCard, homeEnabled ? "Pausar mecanismo HOME" : "Ativar mecanismo HOME", () -> {
             boolean next = !getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).getBoolean("master_enabled", true);
             getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit().putBoolean("master_enabled", next).commit();
-            if (!next) HomeLogcatWatcher.updateStatus(this, "pausado pelo usuário");
             if (Build.VERSION.SDK_INT < 28) {
                 if (next && RamGuardian.hasUsageAccess(this)) Keeper.start(this);
                 else Keeper.stop(this);
@@ -2704,11 +2695,9 @@ public final class ManagerActivity extends Activity {
             if (next) {
                 boolean masterOn = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
                         .getBoolean("master_enabled", true);
-                HomeLogcatWatcher.updateStatus(this, masterOn
-                        ? "solicitando início ao Guard" : "aguardando ativação do mecanismo HOME");
                 if (masterOn) sendHomeControl(HomeLogcatWatcher.ACTION_START);
             } else {
-                HomeLogcatWatcher.stop(this);
+                HomeLogcatWatcher.stop();
             }
             logEvent("Detector antecipado " + (next ? "ativado" : "desativado"));
             showPage("CONFIGURAÇÕES");
@@ -2884,6 +2873,12 @@ public final class ManagerActivity extends Activity {
                 : "Ativo (calibrado)";
     }
 
+    private String alarmState() {
+        String detail = AlarmTuning.describe(this);
+        if (Build.VERSION.SDK_INT != 28 || !Guard.isConnected()) return detail;
+        return detail + (Guard.observesAlarm() ? " · observação ativa" : " · verificação pontual");
+    }
+
     private String watcherState(SharedPreferences controls) {
         if (Build.VERSION.SDK_INT < 28) return "Não aplicável";
         if (!controls.getBoolean("master_enabled", true)) return "Pausado pelo usuário";
@@ -2892,7 +2887,8 @@ public final class ManagerActivity extends Activity {
         if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) {
             return "Aguardando permissão pelo ADB";
         }
-        return controls.getString("watcher_status", "Ainda não iniciado");
+        if (!Guard.readerAvailable()) return "Receptor interno indisponível";
+        return HomeLogcatWatcher.status();
     }
 
     private boolean isGuardServiceEnabled() {
@@ -2925,8 +2921,8 @@ public final class ManagerActivity extends Activity {
         } catch (Throwable ignored) { return "Usage Access indisponível"; }
     }
 
-    private String homeAccelerationState() {
-        return AlarmTuning.describe(this);
+    private static String systemRevision() {
+        return Build.VERSION.SDK_INT + "/" + Build.DISPLAY + "/" + Build.VERSION.INCREMENTAL;
     }
 
     private String overrideContentionSummary() {

@@ -12,6 +12,8 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
+import android.database.ContentObserver;
+import android.provider.Settings;
 import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
@@ -48,13 +50,37 @@ public final class Guard extends AccessibilityService {
     private static final long SETTLE_RELAUNCH_WINDOW_MS = 10000L;
 
     private static volatile boolean paused;
-    private static Guard running;
+    private static volatile Guard running;
+    private long requestWall;
+    private long timingStart;
+    private enum Outcome {
+        IDLE("Aguardando HOME nesta sessão"),
+        WAITING("Aguardando confirmação"),
+        UNCERTAIN("Inconclusivo · aguardando janela do launcher"),
+        OTHER("Outro app em primeiro plano"),
+        PRIMARY("Launcher principal observado"),
+        FALLBACK("Launcher de recuperação observado"),
+        EXPIRED("Inconclusivo · sem confirmação"),
+        INTERRUPTED("Inconclusivo · solicitação interrompida");
+
+        final String label;
+        Outcome(String label) { this.label = label; }
+    }
+    private Outcome lastOutcome = Outcome.IDLE;
+    private boolean observingAlarm;
+    private boolean windowsObserved;
+
     static volatile long wokeAt;
     // State fields must precede Runnable field initializers that read them.
     private HomeLaunchPolicy launchPolicy;
     private boolean homeRequested;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private final ContentObserver alarmObserver = new ContentObserver(handler) {
+        @Override public void onChange(boolean selfChange) {
+            if (running == Guard.this && observingAlarm) updateAlarmPolicy(false);
+        }
+    };
     private final Runnable retry = this::retryHome;
     private final Runnable settleCheck = this::verifySettled;
     private final Runnable keyVerify = this::verifyKeyLaunch;
@@ -100,7 +126,7 @@ public final class Guard extends AccessibilityService {
             } else if ("com.firehome.manager.action.RESTART_GUARD".equals(action)) {
                 if (!masterEnabled()) {
                     paused = true;
-                    HomeLogcatWatcher.stop(Guard.this);
+                    HomeLogcatWatcher.stop();
                     AlarmTuning.release(Guard.this);
                     applyAlarmTuningState();
                     resetHomeMechanism();
@@ -120,7 +146,7 @@ public final class Guard extends AccessibilityService {
                 handler.removeCallbacks(expire);
                 homeRequested = false; onAmazonHome = false; keyHomeHandled = false;
                 clearPendingHomeTiming();
-                HomeLogcatWatcher.stop(Guard.this);
+                HomeLogcatWatcher.stop();
                 AlarmTuning.release(Guard.this);
                 applyAlarmTuningState();
                 log("mecanismo pausado pelo gerenciador");
@@ -142,14 +168,14 @@ public final class Guard extends AccessibilityService {
             } else if (HomeLogcatWatcher.ACTION_START.equals(action)) {
                 if (masterEnabled()) startHomeWatcher(true);
             } else if (HomeLogcatWatcher.ACTION_STOP.equals(action)) {
-                HomeLogcatWatcher.stop(Guard.this);
+                HomeLogcatWatcher.stop();
             } else if (HomeLogcatWatcher.ACTION_HOME_SIGNAL.equals(action) && masterEnabled()) {
                 int writerUid = intent.getIntExtra("writer_uid", -1);
                 int callerUid = intent.getIntExtra("caller_uid", -1);
                 String component = intent.getStringExtra("component");
                 long signalElapsed = intent.getLongExtra("elapsed", 0L);
                 long now = SystemClock.elapsedRealtime();
-                boolean fresh = signalElapsed > 0L && now >= signalElapsed && now - signalElapsed <= 3000L;
+                boolean fresh = HomeLogcatWatcher.accepts(intent, signalElapsed, now);
                 boolean amazonComponent = component != null && (component.startsWith("com.amazon.tv.launcher/")
                         || component.startsWith("com.amazon.firehomestarter/"));
                 if (writerUid != HomeLogParser.SYSTEM_UID || callerUid < 0 || !amazonComponent || !fresh) {
@@ -195,18 +221,19 @@ public final class Guard extends AccessibilityService {
         // spawning logcat there: those ROMs do not consistently support the UID/epoch
         // format consumed by HomeLogParser, so this would only add a child process and retries.
         if (Build.VERSION.SDK_INT < 28) {
-            HomeLogcatWatcher.stop(this);
+            HomeLogcatWatcher.stop();
             return;
         }
         if (!masterEnabled() || !getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
                 .getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true)) {
-            HomeLogcatWatcher.stop(this);
+            HomeLogcatWatcher.stop();
             return;
         }
         // The watcher is a worker hosted by this system-bound AccessibilityService. It does
         // not start a foreground service, avoiding Android 12+ FGS start restrictions and
         // Android 14+ special-use FGS policy while removing an extra app process/notification.
-        HomeLogcatWatcher.start(this, restart);
+        if (homeWatchReceiverRegistered) HomeLogcatWatcher.start(this, restart);
+        else HomeLogcatWatcher.stop();
     }
 
     private boolean onAmazonHome;
@@ -251,11 +278,6 @@ public final class Guard extends AccessibilityService {
         Keeper.pause();
     }
 
-    static void arrived(Context context) {
-        if (running != null) running.onTargetLauncherVisible("legacy-home");
-        else cancelPendingLaunch(context);
-    }
-
     static void amazon(Context context) {
         pause();
         Intent intent = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
@@ -270,6 +292,15 @@ public final class Guard extends AccessibilityService {
     @Override protected void onServiceConnected() {
         super.onServiceConnected();
         running = this;
+        if (Build.VERSION.SDK_INT == 28 && !observingAlarm) {
+            try {
+                getContentResolver().registerContentObserver(
+                        Settings.Global.getUriFor(AlarmTuning.ALARM_KEY), false, alarmObserver);
+                observingAlarm = true;
+            } catch (RuntimeException unavailable) {
+                Log.w(ProductIdentity.LOG_TAG, "Não foi possível observar mudanças do alarme");
+            }
+        }
         boolean enabled = masterEnabled();
         paused = !enabled;
         if (Build.VERSION.SDK_INT == 28 && enabled) {
@@ -290,16 +321,26 @@ public final class Guard extends AccessibilityService {
             homeFilter.addAction(HomeLogcatWatcher.ACTION_STOP);
             registerReceiverCompat(homeWatchReceiver, homeFilter, HomeLogcatWatcher.INTERNAL_PERMISSION, false);
             homeWatchReceiverRegistered = true;
+        } catch (Exception unavailable) {
+            Log.w(ProductIdentity.LOG_TAG, "Receptor interno indisponível", unavailable);
+        }
+        try {
             registerReceiverCompat(closeDialogsReceiver,
                     new IntentFilter(Intent.ACTION_CLOSE_SYSTEM_DIALOGS), null, true);
             closeDialogsReceiverRegistered = true;
+        } catch (Exception unavailable) {
+            Log.w(ProductIdentity.LOG_TAG, "Receptor de diálogos indisponível", unavailable);
+        }
+        try {
             IntentFilter pkgFilter = new IntentFilter(Intent.ACTION_PACKAGE_ADDED);
             pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
             pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
             pkgFilter.addDataScheme("package");
             registerReceiverCompat(packageChangeReceiver, pkgFilter, null, true);
             packageReceiverRegistered = true;
-        } catch (Throwable t) { Log.w(ProductIdentity.LOG_TAG, "homewatch receiver indisponível", t); }
+        } catch (Exception unavailable) {
+            Log.w(ProductIdentity.LOG_TAG, "Receptor de pacotes indisponível", unavailable);
+        }
         startHomeWatcher();
         try {
             registerReceiverCompat(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON), null, true);
@@ -321,12 +362,36 @@ public final class Guard extends AccessibilityService {
         if (guard != null) guard.applyAlarmTuningState();
     }
 
-    private void applyAlarmTuningState() {
+    static String lastHomeOutcome() {
+        Guard current = running;
+        return current == null ? "Guard desconectado" : current.lastOutcome.label;
+    }
+
+    static boolean readerAvailable() {
+        Guard current = running;
+        return current != null && current.homeWatchReceiverRegistered;
+    }
+
+    static boolean observedWindowChange() {
+        Guard current = running;
+        return current != null && current.windowsObserved;
+    }
+
+    static boolean observesAlarm() {
+        Guard current = running;
+        return current != null && current.observingAlarm;
+    }
+
+    private void applyAlarmTuningState() { updateAlarmPolicy(true); }
+
+    // A settings notification must never initiate a launch or write the setting back.
+    private void updateAlarmPolicy(boolean resumePending) {
         boolean nextRetries = Build.VERSION.SDK_INT >= 29 || AlarmTuning.isOptimized(this);
         if (retriesEnabled == nextRetries) return;
         retriesEnabled = nextRetries;
         if (launchPolicy != null) launchPolicy.setRetriesEnabled(retriesEnabled);
-        if (homeRequested && launchPolicy != null) {
+        if (!retriesEnabled) handler.removeCallbacks(retry);
+        if (resumePending && homeRequested && !keyPath && launchPolicy != null) {
             long now = SystemClock.elapsedRealtime();
             if (launchPolicy.delay(now) == 0L) pump(now);
             else scheduleRetry(now);
@@ -355,6 +420,11 @@ public final class Guard extends AccessibilityService {
     }
 
     @Override public void onDestroy() {
+        if (observingAlarm) {
+            observingAlarm = false;
+            try { getContentResolver().unregisterContentObserver(alarmObserver); }
+            catch (RuntimeException ignored) { }
+        }
         cancelRetry();
         cancelAlarm();
         cancelSettle();
@@ -363,7 +433,7 @@ public final class Guard extends AccessibilityService {
         try { if (homeWatchReceiverRegistered) unregisterReceiver(homeWatchReceiver); } catch (Throwable ignored) { }
         try { if (closeDialogsReceiverRegistered) unregisterReceiver(closeDialogsReceiver); } catch (Throwable ignored) { }
         try { if (packageReceiverRegistered) unregisterReceiver(packageChangeReceiver); } catch (Throwable ignored) { }
-        try { HomeLogcatWatcher.stop(this); } catch (Throwable ignored) { }
+        try { HomeLogcatWatcher.stop(); } catch (Throwable ignored) { }
         AlarmTuning.release(this);
         if (running == this) running = null;
         super.onDestroy();
@@ -407,14 +477,16 @@ public final class Guard extends AccessibilityService {
         }
     }
 
-    private boolean matchesActiveOrFallbackPackage(String pkg) {
-        if (pkg == null || pkg.isEmpty()) return false;
+    private HomeEvidence.Destination destination(String pkg) {
         LauncherCatalog.Target primary = LauncherController.getActiveTarget(this);
-        if (primary != null && pkg.equals(primary.packageName)) return true;
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
-        if (fallback != null && pkg.equals(fallback.packageName)) return true;
-        LauncherCatalog.Target resolved = resolveTarget();
-        return resolved != null && pkg.equals(resolved.packageName);
+        return HomeEvidence.identify(pkg, primary == null ? null : primary.packageName,
+                fallback == null ? null : fallback.packageName);
+    }
+
+    private static boolean isLauncher(HomeEvidence.Destination destination) {
+        return destination == HomeEvidence.Destination.PRIMARY
+                || destination == HomeEvidence.Destination.FALLBACK;
     }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
@@ -424,6 +496,7 @@ public final class Guard extends AccessibilityService {
             if (Build.VERSION.SDK_INT >= 28 && event.getPackageName() != null
                     && AMAZON.equals(event.getPackageName().toString())
                     && isActiveWindowChange(event)) {
+                windowsObserved = true;
                 boolean enabled = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
                         .getBoolean(HomeLogcatWatcher.KEY_WINDOWS_CHANGED_ENABLED, false);
                 log("TYPE_WINDOWS_CHANGED active candidate; enabled=" + enabled);
@@ -439,12 +512,13 @@ public final class Guard extends AccessibilityService {
         String cls = clsValue == null ? null : clsValue.toString();
         log("window " + pkg + "/" + cls);
 
-        if (matchesActiveOrFallbackPackage(pkg)) {
-            if (pendingHome() && cls != null && HomeLaunchPolicy.isTransientWindowClass(cls)) {
+        HomeEvidence.Destination observed = destination(pkg);
+        if (isLauncher(observed)) {
+            if (HomeLaunchPolicy.isTransientWindowClass(cls)) {
                 log("ignored launcher helper window " + cls + " during HOME");
                 return;
             }
-            onTargetLauncherVisible("window");
+            onTargetLauncherVisible("window", observed);
             return;
         }
         if (isAmazonHomeEvent(pkg, cls)) {
@@ -509,7 +583,9 @@ public final class Guard extends AccessibilityService {
         keyPath = "key".equals(source);
         lastHomeSignalAt = now;
         cancelSettle();
-        startHomeTiming(source);
+        requestWall = System.currentTimeMillis();
+        timingStart = now;
+        lastOutcome = Outcome.WAITING;
         handler.removeCallbacks(expire);
         handler.postDelayed(expire, REQUEST_EXPIRY_MS);
         launchPolicy.request(now);
@@ -518,6 +594,7 @@ public final class Guard extends AccessibilityService {
     }
 
     private void launchQuiet() {
+        requestWall = System.currentTimeMillis();
         lastHomeSignalAt = SystemClock.elapsedRealtime();
         LauncherCatalog.Target target = resolveTarget();
         if (target == null) return;
@@ -563,12 +640,27 @@ public final class Guard extends AccessibilityService {
 
     private void verifyKeyLaunch() {
         if (!homeRequested || paused || launchPolicy == null) return;
-        String[] top = topForeground(3000L);
-        if (top == null || matchesActiveOrFallbackPackage(top[0])) {
-            onTargetLauncherVisible("key-verify");
+        String[] top = topForeground(3000L, requestWall);
+        if (top == null || HomeLaunchPolicy.isTransientWindowClass(top[1])
+                || "com.android.systemui".equals(top[0]) || "android".equals(top[0])) {
+            lastOutcome = Outcome.UNCERTAIN;
+            log("key launch unconfirmed; waiting for window or expiry");
             return;
         }
-        log("key launch not confirmed; top=" + top[0] + "; falling back to retries");
+        HomeEvidence.Destination observed = destination(top[0]);
+        if (isLauncher(observed)) {
+            onTargetLauncherVisible("key-verify", observed);
+            return;
+        }
+        if (!isAmazonHomeEvent(top[0], top[1])) {
+            // A foreground transition after this key may be an intentional user choice.
+            lastOutcome = Outcome.OTHER;
+            targetFront = false;
+            finishHomeRequest();
+            clearPendingHomeTiming();
+            return;
+        }
+        log("system home still in front after key; falling back to retries");
         keyPath = false;
         long now = SystemClock.elapsedRealtime();
         if (!launchPolicy.isActive()) launchPolicy.request(now);
@@ -694,11 +786,15 @@ public final class Guard extends AccessibilityService {
         return resolveTarget() != null;
     }
 
-    private void onTargetLauncherVisible(String source) {
+    private void onTargetLauncherVisible(String source, HomeEvidence.Destination observed) {
         boolean hadRequest = homeRequested || onAmazonHome;
         targetFront = true;
-        if ("key-verify".equals(source)) clearPendingHomeTiming();
-        else recordTargetArrival();
+        if (hadRequest) {
+            lastOutcome = observed == HomeEvidence.Destination.PRIMARY
+                    ? Outcome.PRIMARY : Outcome.FALLBACK;
+        }
+        if ("window".equals(source) && hadRequest) recordTargetArrival();
+        else clearPendingHomeTiming();
         finishHomeRequest();
         RamGuardian.scheduleAfterHome(this);
         if (hadRequest) scheduleSettleCheck(2);
@@ -717,6 +813,7 @@ public final class Guard extends AccessibilityService {
             return;
         }
         boolean hadRequest = pendingHome();
+        if (hadRequest) lastOutcome = Outcome.OTHER;
         if (!transientWindow) targetFront = false;
         cancelSettle();
         finishHomeRequest();
@@ -752,6 +849,7 @@ public final class Guard extends AccessibilityService {
 
     private void expireRequest() {
         if (!homeRequested && !onAmazonHome) return;
+        lastOutcome = Outcome.EXPIRED;
         log("HOME request expired without confirmation");
         finishHomeRequest();
         clearPendingHomeTiming();
@@ -770,7 +868,7 @@ public final class Guard extends AccessibilityService {
 
     private void verifySettled() {
         if (paused || pendingHome() || launchPolicy == null || !targetAvailable()) return;
-        String[] top = topForeground(3000L);
+        String[] top = topForeground(3000L, requestWall);
         long now = SystemClock.elapsedRealtime();
         if (now - settleWindowStart > SETTLE_RELAUNCH_WINDOW_MS) {
             settleWindowStart = now;
@@ -789,25 +887,26 @@ public final class Guard extends AccessibilityService {
         if (--settleChecksLeft > 0) handler.postDelayed(settleCheck, SETTLE_RECHECK_MS);
     }
 
-    private String[] topForeground(long windowMs) {
+    private String[] topForeground(long windowMs, long since) {
         try {
             if (!RamGuardian.hasUsageAccess(this)) return null;
             UsageStatsManager usage = (UsageStatsManager) getSystemService(Context.USAGE_STATS_SERVICE);
             if (usage == null) return null;
             long now = System.currentTimeMillis();
-            UsageEvents events = usage.queryEvents(now - windowMs, now);
+            long start = Math.max(now - windowMs, since);
+            if (start >= now) return null;
+            UsageEvents events = usage.queryEvents(start, now);
             if (events == null) return null;
             UsageEvents.Event event = new UsageEvents.Event();
-            String pkg = null;
-            String cls = null;
-            while (events.hasNextEvent()) {
-                events.getNextEvent(event);
-                if (event.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                    pkg = event.getPackageName();
-                    cls = event.getClassName();
+            HomeEvidence evidence = new HomeEvidence(start);
+            while (events.hasNextEvent() && events.getNextEvent(event)) {
+                int type = event.getEventType();
+                if (type == UsageEvents.Event.MOVE_TO_FOREGROUND || type == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                    evidence.record(event.getTimeStamp(), event.getPackageName(), event.getClassName(),
+                            type == UsageEvents.Event.MOVE_TO_FOREGROUND);
                 }
             }
-            return pkg == null ? null : new String[] { pkg, cls };
+            return evidence.top();
         } catch (Throwable ignored) {
             return null;
         }
@@ -815,7 +914,7 @@ public final class Guard extends AccessibilityService {
 
     private static boolean isAmazonHomeEvent(String pkg, String cls) {
         if (cls == null) return false;
-        if (AMAZON_HOME.equals(cls) || AMAZON_HOME_LEGACY.equals(cls)) return true;
+        if (AMAZON.equals(pkg) && (AMAZON_HOME.equals(cls) || AMAZON_HOME_LEGACY.equals(cls))) return true;
         if (AMAZON_FALLBACK_HOME.equals(cls) && "com.amazon.tv.settings.v2".equals(pkg)) return true;
         if (FIRE_HOME_STARTER.equals(pkg)) {
             String lower = cls.toLowerCase(Locale.US);
@@ -828,20 +927,10 @@ public final class Guard extends AccessibilityService {
         return false;
     }
 
-    private void startHomeTiming(String source) {
-        SharedPreferences prefs = getSharedPreferences(PERF_PREFS, MODE_PRIVATE);
-        long now = SystemClock.elapsedRealtime();
-        long pending = prefs.getLong("pending_elapsed", 0L);
-        if (pending <= 0L || now < pending || now - pending > TIMING_MAX_MS) {
-            prefs.edit().putLong("pending_elapsed", now)
-                    .putLong("pending_wall", System.currentTimeMillis())
-                    .putString("pending_source", source).apply();
-        }
-    }
-
     private void recordTargetArrival() {
+        long started = timingStart;
+        timingStart = 0L;
         SharedPreferences prefs = getSharedPreferences(PERF_PREFS, MODE_PRIVATE);
-        long started = prefs.getLong("pending_elapsed", 0L);
         long now = SystemClock.elapsedRealtime();
         if (started > 0L && now >= started && now - started <= TIMING_MAX_MS) {
             long duration = now - started;
@@ -861,9 +950,10 @@ public final class Guard extends AccessibilityService {
     }
 
     private void clearPendingHomeTiming() {
-        getSharedPreferences(PERF_PREFS, MODE_PRIVATE).edit()
-                .remove("pending_elapsed").remove("pending_wall")
-                .remove("pending_source").apply();
+        if (lastOutcome == Outcome.WAITING || lastOutcome == Outcome.UNCERTAIN) {
+            lastOutcome = Outcome.INTERRUPTED;
+        }
+        timingStart = 0L;
     }
 
     private void log(String message) {

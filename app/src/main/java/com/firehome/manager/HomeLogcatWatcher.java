@@ -2,13 +2,11 @@ package com.firehome.manager;
 
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.os.SystemClock;
 import android.util.Log;
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
-import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Lightweight in-process HOME observer hosted by the system-bound AccessibilityService.
@@ -29,10 +27,7 @@ final class HomeLogcatWatcher {
     static final String INTERNAL_PERMISSION = "com.firehome.manager.permission.INTERNAL";
     private static final String TAG = ProductIdentity.LOG_TAG;
     private static final long MIN_SIGNAL_INTERVAL_MS = HomeRequestGate.EARLY_DEBOUNCE_MS;
-    private static final Object LOCK = new Object();
-    private static final AtomicInteger GENERATION = new AtomicInteger(0);
-    private static volatile Context appContext;
-    private static volatile boolean running;
+    private static final ReaderSession SESSION = new ReaderSession();
     private static volatile Process process;
     private static volatile Thread reader;
 
@@ -41,19 +36,16 @@ final class HomeLogcatWatcher {
     static void start(Context context, boolean restart) {
         if (context == null) return;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
-        synchronized (LOCK) {
-            if (running && !restart) return;
+        synchronized (SESSION) {
+            if (SESSION.running() && !restart) return;
             stopReaderLocked();
-            appContext = app;
             if (app.checkPermission("android.permission.READ_LOGS", android.os.Process.myPid(), android.os.Process.myUid())
                     != PackageManager.PERMISSION_GRANTED) {
-                updateStatus(app, "READ_LOGS não concedida; usando fallback de Acessibilidade");
+                SESSION.stop("Aguardando permissão READ_LOGS");
                 Log.w(TAG, "homewatch: READ_LOGS não concedida; fallback de Acessibilidade permanece ativo");
                 return;
             }
-            final int token = GENERATION.incrementAndGet();
-            running = true;
-            updateStatus(app, "iniciando leitor logcat");
+            final long token = SESSION.start(SystemClock.elapsedRealtimeNanos());
             Log.i(TAG, "homewatch: leitor em processo Guard ativo; READ_LOGS concedida");
             Thread thread = new Thread(() -> readLoop(app, token), "PB-HomeLogcat-" + token);
             thread.setDaemon(true);
@@ -62,18 +54,18 @@ final class HomeLogcatWatcher {
         }
     }
 
-    static void stop(Context context) {
-        Context app = context == null ? appContext
-                : (context.getApplicationContext() != null ? context.getApplicationContext() : context);
-        synchronized (LOCK) {
-            stopReaderLocked();
-            if (app != null) updateStatus(app, "desativado");
-        }
+    static void stop() {
+        synchronized (SESSION) { stopReaderLocked(); }
+    }
+
+    static String status() { return SESSION.status(); }
+
+    static boolean accepts(Intent intent, long readAt, long now) {
+        return SESSION.accepts(intent.getLongExtra("reader_session", 0L), readAt, now);
     }
 
     private static void stopReaderLocked() {
-        running = false;
-        GENERATION.incrementAndGet();
+        SESSION.stop("Desativado");
         Process currentProcess = process;
         process = null;
         try { if (currentProcess != null) currentProcess.destroy(); } catch (Throwable ignored) { }
@@ -82,95 +74,98 @@ final class HomeLogcatWatcher {
         if (currentReader != null && currentReader != Thread.currentThread()) currentReader.interrupt();
     }
 
-    private static void readLoop(Context app, int token) {
+    private static void readLoop(Context app, long token) {
         long lastSignal = 0L;
         int consecutiveFailures = 0;
-        while (isCurrent(token)) {
+        while (SESSION.current(token)) {
             Process child = null;
             try {
                 ProcessBuilder pb = new ProcessBuilder("logcat", "-b", "system", "-v", "threadtime",
                         "-v", "epoch", "-v", "uid", "-T", "1",
                         "ActivityManager:I", "ActivityTaskManager:I", "*:S");
+                long firstLineFloor = System.currentTimeMillis();
                 child = pb.redirectErrorStream(true).start();
-                if (!isCurrent(token)) {
-                    child.destroy();
-                    break;
+                synchronized (SESSION) {
+                    if (!SESSION.current(token)) break;
+                    process = child;
+                    SESSION.update(token, "Leitor iniciado · aguardando sinal HOME");
                 }
-                process = child;
-                updateStatus(app, "ativo; aguardando HOME");
                 BufferedReader in = new BufferedReader(new InputStreamReader(child.getInputStream(), "UTF-8"));
                 String line;
-                while (isCurrent(token) && (line = in.readLine()) != null) {
+                while (SESSION.current(token) && (line = in.readLine()) != null) {
+                    if (!SESSION.current(token)) break;
                     HomeLogParser.Entry entry = HomeLogParser.parse(line);
+                    long floor = firstLineFloor;
+                    firstLineFloor = 0L;
                     if (!HomeLogParser.isAmazonHomeStart(entry) || isSettingsOnlyCaller(app, entry.callerUid)) continue;
+                    if (!ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor)) continue;
+                    if (!SESSION.current(token)) break;
                     long now = SystemClock.elapsedRealtime();
                     if (now - lastSignal < MIN_SIGNAL_INTERVAL_MS) continue;
                     lastSignal = now;
                     Intent signal = new Intent(ACTION_HOME_SIGNAL).setPackage(app.getPackageName());
                     signal.putExtra("source", "activity-manager-log");
+                    signal.putExtra("reader_session", token);
                     signal.putExtra("elapsed", now);
                     signal.putExtra("log_epoch", entry.epochSeconds);
                     signal.putExtra("writer_uid", entry.writerUid);
                     signal.putExtra("caller_uid", entry.callerUid);
                     signal.putExtra("component", entry.component);
+                    if (!SESSION.current(token)) break;
                     app.sendBroadcast(signal, INTERNAL_PERMISSION);
-                    updateStatus(app, "HOME antecipado detectado");
+                    SESSION.update(token, "HOME antecipado detectado");
                     Log.i(TAG, "homewatch: HOME antecipado validado; writerUid=" + entry.writerUid
                             + " callerUid=" + entry.callerUid + " component=" + entry.component);
                 }
+                if (!SESSION.current(token)) break;
                 int exitCode = child.waitFor();
-                if (!isCurrent(token)) break;
+                if (!SESSION.current(token)) break;
                 consecutiveFailures++;
                 String detail = "logcat encerrou com código " + exitCode;
                 Log.w(TAG, "homewatch: " + detail + "; tentativa " + consecutiveFailures + "/3");
                 if (consecutiveFailures >= 3) {
-                    stopAfterFailure(app, token, detail + "; fallback de Acessibilidade ativo");
+                    stopAfterFailure(token, detail + "; fallback de Acessibilidade ativo");
                     break;
                 }
-                updateStatus(app, detail + "; tentando reiniciar o leitor");
+                SESSION.update(token, detail + "; tentando reiniciar o leitor");
             } catch (InterruptedException interrupted) {
-                if (isCurrent(token)) {
+                if (SESSION.current(token)) {
                     Thread.currentThread().interrupt();
-                    stopAfterFailure(app, token, "leitor interrompido; fallback de Acessibilidade ativo");
+                    stopAfterFailure(token, "leitor interrompido; fallback de Acessibilidade ativo");
                 }
                 break;
             } catch (Exception failure) {
-                if (!isCurrent(token)) break;
+                if (!SESSION.current(token)) break;
                 consecutiveFailures++;
                 Log.w(TAG, "homewatch: falha " + consecutiveFailures + "/3 ao iniciar/ler logcat", failure);
                 if (consecutiveFailures >= 3) {
-                    stopAfterFailure(app, token, "falha repetida no logcat; fallback de Acessibilidade ativo");
+                    stopAfterFailure(token, "falha repetida no logcat; fallback de Acessibilidade ativo");
                     break;
                 }
-                updateStatus(app, "falha no logcat; tentando novamente (" + consecutiveFailures + "/3)");
+                SESSION.update(token, "falha no logcat; tentando novamente (" + consecutiveFailures + "/3)");
             } finally {
                 if (child != null) {
                     try { child.destroy(); } catch (Throwable ignored) { }
-                    if (process == child) process = null;
+                    synchronized (SESSION) { if (process == child) process = null; }
                 }
             }
-            if (isCurrent(token)) {
+            if (SESSION.current(token)) {
                 try { Thread.sleep(650L); }
                 catch (InterruptedException interrupted) {
-                    if (isCurrent(token)) {
+                    if (SESSION.current(token)) {
                         Thread.currentThread().interrupt();
-                        stopAfterFailure(app, token, "leitor interrompido; fallback de Acessibilidade ativo");
+                        stopAfterFailure(token, "leitor interrompido; fallback de Acessibilidade ativo");
                     }
                     break;
                 }
             }
         }
-        if (GENERATION.get() == token) running = false;
     }
 
-    private static boolean isCurrent(int token) {
-        return running && GENERATION.get() == token;
-    }
-
-    private static void stopAfterFailure(Context app, int token, String status) {
-        if (GENERATION.get() != token) return;
-        running = false;
-        updateStatus(app, status);
+    private static void stopAfterFailure(long token, String message) {
+        synchronized (SESSION) {
+            if (SESSION.current(token)) SESSION.stop(message);
+        }
     }
 
     private static boolean isSettingsOnlyCaller(Context app, int uid) {
@@ -180,18 +175,6 @@ final class HomeLogcatWatcher {
         } catch (Throwable lookupFailure) {
             Log.w(TAG, "homewatch: não foi possível mapear UID chamador " + uid + "; mantendo o sinal", lookupFailure);
             return false;
-        }
-    }
-
-    // The Guard and manager share this process. Status is state, not a HOME command.
-    static void updateStatus(Context app, String value) {
-        try {
-            SharedPreferences prefs = app.getSharedPreferences(LEGACY_PREFS, Context.MODE_PRIVATE);
-            if (!value.equals(prefs.getString("watcher_status", null))) {
-                prefs.edit().putString("watcher_status", value).apply();
-            }
-        } catch (RuntimeException failure) {
-            Log.w(TAG, "Não foi possível registrar o estado do leitor", failure);
         }
     }
 }

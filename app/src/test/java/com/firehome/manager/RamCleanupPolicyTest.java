@@ -86,18 +86,6 @@ public final class RamCleanupPolicyTest {
         assertFalse(RamCleanupPolicy.isBatchSafeCandidate(400, false, true, false),
                 "Last used app stays protected from batch cleanup");
 
-        // Kill verification outcome classification (PID delta)
-        assertTrue(RamCleanupPolicy.classifyKillOutcome(true, false, false, false) == RamCleanupPolicy.KILL_CONFIRMED,
-                "Gone PIDs after trim mean confirmed kill");
-        assertTrue(RamCleanupPolicy.classifyKillOutcome(true, true, true, false) == RamCleanupPolicy.KILL_IMMUNE_SAME_PID,
-                "Surviving exact same PID means system immunity, not rebound");
-        assertTrue(RamCleanupPolicy.classifyKillOutcome(true, true, false, false) == RamCleanupPolicy.KILL_REBOUND_NEW_PID,
-                "Different PID after trim means true rebound");
-        assertTrue(RamCleanupPolicy.classifyKillOutcome(true, false, false, true) == RamCleanupPolicy.KILL_REQUEST_FAILED,
-                "A thrown kill request must never be reported as a confirmed termination");
-        assertTrue(RamCleanupPolicy.classifyKillOutcome(false, false, false, false) == RamCleanupPolicy.KILL_NOT_VERIFIABLE,
-                "No PID before the request cannot prove a successful termination");
-
         // Adaptive backoff escalates when an app respawns repeatedly
         long s1 = RamCleanupPolicy.computeAutoRestartCooldownMs(1);
         long s2 = RamCleanupPolicy.computeAutoRestartCooldownMs(2);

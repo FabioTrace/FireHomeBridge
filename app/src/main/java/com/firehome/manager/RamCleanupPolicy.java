@@ -21,12 +21,6 @@ final class RamCleanupPolicy {
     static final int TIER_BACKGROUND = 1;
     static final int TIER_SERVICE = 2;
 
-    static final int KILL_CONFIRMED = 0;
-    static final int KILL_IMMUNE_SAME_PID = 1;
-    static final int KILL_REBOUND_NEW_PID = 2;
-    static final int KILL_REQUEST_FAILED = 3;
-    static final int KILL_NOT_VERIFIABLE = 4;
-
     static final long MIN_KILLABLE_PSS_KB = 4L * 1024L;
     static final long MAX_LIGHT_HOT_CACHE_KB = 12L * 1024L;
     static final long MIN_SERVICE_KILLABLE_PSS_KB = 24L * 1024L;
@@ -240,18 +234,6 @@ final class RamCleanupPolicy {
         if (activeWorker) return false;
         if (tier == TIER_CACHED) return true;
         return tier == TIER_BACKGROUND && !amazonFamily;
-    }
-
-    static int classifyKillOutcome(
-            boolean hadPidsBefore,
-            boolean hasPidsAfter,
-            boolean samePidSurvived,
-            boolean killThrew) {
-        if (killThrew) return KILL_REQUEST_FAILED;
-        if (!hadPidsBefore) return KILL_NOT_VERIFIABLE;
-        if (!hasPidsAfter) return KILL_CONFIRMED;
-        if (samePidSurvived) return KILL_IMMUNE_SAME_PID;
-        return KILL_REBOUND_NEW_PID;
     }
 
     static long computeAutoRestartCooldownMs(int strikeCount) {

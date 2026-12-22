@@ -483,32 +483,38 @@ final class RamGuardian {
         }
     }
 
-    /** Captures current background PIDs for a single package for accurate post-kill verification. */
-    static Set<Integer> snapshotBackgroundPids(ActivityManager am, String packageName) {
-        Set<Integer> out = new HashSet<>();
-        if (am == null || packageName == null) return out;
+    private static RamVerification readProcesses(ActivityManager am, List<String> targets) {
+        RamVerification sample = new RamVerification(targets);
+        if (am == null || targets.isEmpty()) return sample;
         List<ActivityManager.RunningAppProcessInfo> current;
         try { current = am.getRunningAppProcesses(); }
-        catch (Throwable ignored) { return out; }
-        if (current == null || current.isEmpty()) return out;
+        catch (RuntimeException unavailable) { return sample; }
+        if (current == null) return sample;
+        int ownUid = Process.myUid();
         for (ActivityManager.RunningAppProcessInfo proc : current) {
-            if (proc == null || proc.pid <= 0 || proc.uid == Process.myUid()
-                    || proc.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
-                    || proc.pkgList == null || proc.pkgList.length == 0) {
-                continue;
+            if (proc == null) sample.observe(-1, false, null);
+            else if (proc.uid != ownUid) {
+                sample.observe(proc.pid,
+                        proc.importance >= ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE,
+                        proc.pkgList);
             }
-            boolean matches = true;
-            for (String pkg : proc.pkgList) {
-                if (!packageName.equals(pkg)) { matches = false; break; }
-            }
-            if (matches) out.add(Integer.valueOf(proc.pid));
         }
-        return out;
+        return sample;
     }
 
-    static long measureBackgroundPss(ActivityManager am, String packageName) {
-        if (am == null || packageName == null) return 0L;
-        Set<Integer> pidSet = snapshotBackgroundPids(am, packageName);
+    static Set<Integer> snapshotBackgroundPids(ActivityManager am, String pkg) {
+        return readProcesses(am, Collections.singletonList(pkg)).eligiblePids(pkg);
+    }
+
+    static String verifySent(ActivityManager am, List<String> sent, Map<String, Set<Integer>> before) {
+        if (Build.VERSION.SDK_INT >= 29) return "Apps com solicitação enviada: " + sent.size()
+                + " (PID não verificável na API 29+)";
+        RamVerification.Report report = readProcesses(am, sent).report(sent, before);
+        for (String pkg : report.restarted) rememberAutoRestarted(pkg);
+        return report.summary();
+    }
+
+    static long measureBackgroundPss(ActivityManager am, Set<Integer> pidSet) {
         if (pidSet.isEmpty()) return 0L;
         int[] exactPids = new int[pidSet.size()];
         int idx = 0;
@@ -758,7 +764,7 @@ final class RamGuardian {
         final List<String> attempted = new ArrayList<>();
         final Map<String, Set<Integer>> pidsBeforeSnapshot = new HashMap<>();
         final Set<String> killThrewSet = new HashSet<>();
-        int successfulRequests = 0;
+        final List<String> sent = new ArrayList<>();
         long targetFreeBytes = RamCleanupPolicy.computeTargetFreeBytes(total, before.threshold);
         long targetGainKb = Math.max(MIN_KILLABLE_PSS_KB, (targetFreeBytes - before.availMem) / 1024L);
         long accumulatedPssKb = 0L;
@@ -785,7 +791,7 @@ final class RamGuardian {
             attempted.add(pkg);
             try {
                 am.killBackgroundProcesses(pkg);
-                successfulRequests++;
+                sent.add(pkg);
                 accumulatedPssKb += item.pssKb;
                 recordRecentKill(pkg, nowElapsed);
                 if (item.pssKb > 0L && accumulatedPssKb >= targetGainKb) break;
@@ -801,13 +807,13 @@ final class RamGuardian {
                 + " avail=" + formatBytes(before.availMem)
                 + " threshold=" + formatBytes(before.threshold)
                 + " floor=" + formatBytes(pressureFloor)
-                + " attempted=" + attempted.size() + " sent=" + successfulRequests
+                + " attempted=" + attempted.size() + " sent=" + sent.size()
                 + " failed=" + killThrewSet.size());
 
         final long availBefore = before.availMem;
         final String protectedSnapshot = protectedLastApp;
         MAIN.postDelayed(() -> WORKER.execute(() ->
-                verifyPostTrim(app, am, triggerSource, attempted, pidsBeforeSnapshot, killThrewSet, availBefore, protectedSnapshot)),
+                verifyPostTrim(app, am, triggerSource, sent, pidsBeforeSnapshot, killThrewSet, availBefore, protectedSnapshot)),
                 VERIFY_DELAY_MS);
     }
 
@@ -832,45 +838,13 @@ final class RamGuardian {
             Context app,
             ActivityManager am,
             String triggerSource,
-            List<String> attempted,
+            List<String> sent,
             Map<String, Set<Integer>> pidsBeforeSnapshot,
             Set<String> killThrewSet,
             long availBefore,
             String protectedLastApp) {
-        int confirmed = 0;
-        int immune = 0;
-        int rebound = 0;
-        int failed = killThrewSet.size();
-        int unverifiable = 0;
-        boolean pidVerified = Build.VERSION.SDK_INT <= 28;
-        if (pidVerified) {
-            for (String pkg : attempted) {
-                Set<Integer> beforePids = pidsBeforeSnapshot.get(pkg);
-                Set<Integer> afterPids = snapshotBackgroundPids(am, pkg);
-                boolean hadBefore = beforePids != null && !beforePids.isEmpty();
-                boolean hasAfter = !afterPids.isEmpty();
-                boolean samePid = false;
-                if (hadBefore && hasAfter) {
-                    for (Integer p : afterPids) {
-                        if (beforePids.contains(p)) { samePid = true; break; }
-                    }
-                }
-                int outcome = RamCleanupPolicy.classifyKillOutcome(
-                        hadBefore, hasAfter, samePid, killThrewSet.contains(pkg));
-                if (outcome == RamCleanupPolicy.KILL_CONFIRMED) {
-                    confirmed++;
-                } else if (outcome == RamCleanupPolicy.KILL_IMMUNE_SAME_PID) {
-                    immune++;
-                } else if (outcome == RamCleanupPolicy.KILL_REBOUND_NEW_PID) {
-                    rememberAutoRestarted(pkg);
-                    rebound++;
-                } else if (outcome == RamCleanupPolicy.KILL_REQUEST_FAILED) {
-                    // Already counted from killThrewSet.
-                } else {
-                    unverifiable++;
-                }
-            }
-        }
+        String countText = verifySent(am, sent, pidsBeforeSnapshot);
+        if (!killThrewSet.isEmpty()) countText += " · falhas no envio: " + killThrewSet.size();
         ActivityManager.MemoryInfo after = new ActivityManager.MemoryInfo();
         long availAfter = -1L;
         try { am.getMemoryInfo(after); availAfter = after.availMem; }
@@ -878,16 +852,7 @@ final class RamGuardian {
 
         String time = DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date());
         String deltaText = (availBefore > 0L && availAfter > 0L) ? signedBytes(availAfter - availBefore) : "sem leitura";
-        String sentText = (attempted.size() - killThrewSet.size()) + " solicitação(ões) enviada(s)";
-        String countText = pidVerified
-                ? confirmed + "/" + attempted.size() + " PID(s) ausente(s) após solicitação"
-                + (immune > 0 ? " • " + immune + " PID(s) mantido(s)" : "")
-                + (rebound > 0 ? " • " + rebound + " rebote(s) detectado(s)" : "")
-                + (failed > 0 ? " • " + failed + " falha(s)" : "")
-                + (unverifiable > 0 ? " • " + unverifiable + " não verificável(is)" : "")
-                : sentText + " (PID não verificável no API 29+)"
-                + (failed > 0 ? " • " + failed + " falha(s)" : "");
-        String summary = time + " (" + triggerSource + ") • " + countText + " • RAM " + deltaText;
+        String summary = time + " (" + triggerSource + ") • " + countText + " • Variação da RAM disponível: " + deltaText;
 
         app.getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
                 .edit().putString(KEY_LAST_ACTION, summary).apply();

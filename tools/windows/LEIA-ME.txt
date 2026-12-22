@@ -14,5 +14,5 @@ use o PowerShell nesta pasta e execute apenas se aceitar essas permissões adici
 .\INSTALAR-FIRE-HOME-BRIDGE.ps1 -Configurar
 
 O instalador preserva os serviços de Acessibilidade. Alguns firmwares não oferecem a ativação na interface.
-Uma instalação nova pode exigir configuração separada. Uma atualização da 4.0.0 usa o mesmo pacote.
+Uma instalação nova pode exigir configuração separada. As versões 4.0.0, 4.0.1 e 4.0.2 usam o mesmo pacote.
 Consulte VALIDACAO.md antes de remover o app ou limpar dados.

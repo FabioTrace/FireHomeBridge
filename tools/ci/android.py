@@ -20,7 +20,8 @@ def compile_java(dest, *args):
 def tests():
     files = sorted(TEST.rglob('*Test.java'))
     required = {'AlarmConfigTest', 'AlarmRecoveryTest', 'HomeLaunchPolicyTest', 'HomeLogParserTest', 'HomeRequestGateTest',
-                'LauncherCatalogTest', 'ProductIdentityTest', 'RamCleanupPolicyTest'}
+                'LauncherCatalogTest', 'ProductIdentityTest', 'RamCleanupPolicyTest',
+                'HomeEvidenceTest', 'ReaderSessionTest', 'RamVerificationTest'}
     missing = required.difference(p.stem for p in files)
     require(not missing, f'Missing suites: {missing}')
     dest = BUILD / 'tests'

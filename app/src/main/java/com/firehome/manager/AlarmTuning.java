@@ -12,7 +12,7 @@ import java.util.Objects;
 
 /** Optional API 28 alarm adjustment. Keep the 4.0.0 preference format across updates. */
 final class AlarmTuning {
-    private static final String ALARM_KEY = "alarm_manager_constants";
+    static final String ALARM_KEY = "alarm_manager_constants";
     private static final String PREFS = "home_alarm_tuning";
     private static final String KEY_ORIGINAL = "original";
     private static final String KEY_MODIFIED = "modified";
