@@ -2,6 +2,8 @@
 
 ## 4.0.3 · código 46 · prévia
 
+[Compilação 25](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.3-build.25) · [Testes e assinatura](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50961489180) · [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50961760340)
+
 - O HOME mantém a verificação do launcher quando chega uma janela duplicada. Uma troca de aplicativo interrompe a verificação e sinais do leitor anteriores à troca são descartados.
 - Em **Desempenho**, confira os descartes, os resultados das verificações e o tempo das consultas de uso durante a sessão do Guard.
 - A limpeza automática aguarda o fim da transição. O app confere de novo a pressão de memória antes de enviar o lote. Até a API 28, confere também se os processos medidos mantêm PID, prioridade compatível e ausência de sincronização ativa.
