@@ -33,6 +33,7 @@ A `main` concentra o desenvolvimento atual. Use as tags para consultar as versõ
 
 | Referência | Conteúdo |
 | --- | --- |
+| [4.0.2 · compilação 21](https://github.com/FabioTrace/FireHomeBridge/tree/v4.0.2-build.21) | [Fontes da prévia publicada](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.2-build.21) · [Verificação dos arquivos](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50950965445) |
 | [4.0.1 · compilação 16](https://github.com/FabioTrace/FireHomeBridge/tree/v4.0.1-build.16) | Fontes do APK de teste |
 | [4.0.0 · compilação 14](https://github.com/FabioTrace/FireHomeBridge/tree/v4.0.0-build.14) | Migração da identidade Android e scripts anteriores |
 | [Publicação da 4.0.0](https://github.com/FabioTrace/FireHomeBridge/commit/c9f12f74f3807036c02f6817cf9fef85a5591b63a26005933299238f3a24fa8b) | Rotina histórica de publicação da compilação 14 |

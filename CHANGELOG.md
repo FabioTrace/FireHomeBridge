@@ -2,6 +2,8 @@
 
 ## 4.0.2 · código 45 · prévia
 
+[Compilação 21](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.2-build.21) · [Testes e assinatura](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50950615075)
+
 - A limpeza manual e a automática conferem o lote com uma consulta de processos. O resultado separa ausência, mesmo PID, novo PID, prioridade elevada e leitura inconclusiva. A variação de RAM é do aparelho inteiro.
 - O HOME distingue o launcher principal, o de recuperação e uma abertura sem confirmação. Uma leitura sem destino não gera confirmação nem aciona a limpeza por chegada.
 - O leitor descarta sinais de sessões encerradas. Os estados de leitura e as medições em andamento ficam na memória da sessão.
