@@ -27,7 +27,7 @@ def identity():
     source = (JAVA / PACKAGE.replace('.', '/') / 'ProductIdentity.java').read_text(encoding='utf8')
     version, = re.findall(r'\bString VERSION = "(\d+\.\d+\.\d+)";', source)
     code, = re.findall(r'\bint VERSION_CODE = (\d+);', source)
-    require(int(code) > 44, 'versionCode must advance beyond 4.0.1')
+    require(int(code) > 45, 'versionCode must advance beyond 4.0.2')
     return version, code
 
 

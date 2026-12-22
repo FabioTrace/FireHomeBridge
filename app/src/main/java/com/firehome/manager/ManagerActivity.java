@@ -142,7 +142,8 @@ public final class ManagerActivity extends Activity {
     private boolean benchmarkRunning;
     private volatile int lastTrimLevelSeen = -1;
     private int scanGeneration;
-    private int cleanupGeneration;
+    private boolean refreshProcessesOnReturn;
+    private volatile int cleanupGeneration;
 
     private TextView perfRamValue;
     private TextView perfPressureValue;
@@ -155,6 +156,9 @@ public final class ManagerActivity extends Activity {
     private TextView perfTrimValue;
     private TextView perfHomeLatencyValue;
     private TextView perfHomeAverageValue;
+    private TextView perfHomeChecks;
+    private TextView perfRamFollowUp;
+    private TextView perfAutoAction;
     private TextView benchmarkValue;
     private MemoryTrendView memoryTrendView;
 
@@ -323,7 +327,10 @@ public final class ManagerActivity extends Activity {
             uiDetached = false;
             buildShell();
             showPage(currentPage);
+        } else if (refreshProcessesOnReturn && "DESEMPENHO".equals(currentPage)) {
+            scanBackgroundProcesses();
         }
+        refreshProcessesOnReturn = false;
     }
 
     @Override protected void onResume() {
@@ -386,6 +393,10 @@ public final class ManagerActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        refreshProcessesOnReturn = "DESEMPENHO".equals(currentPage);
+        scanGeneration++;
+        cleanupGeneration++;
+        if (processCleanupResult != null) processCleanupResult.setText("");
         stopPerformanceMonitor();
         main.removeCallbacks(homeTicker);
         if (processResults != null) processResults.removeAllViews();
@@ -474,6 +485,9 @@ public final class ManagerActivity extends Activity {
         perfTrimValue = null;
         perfHomeLatencyValue = null;
         perfHomeAverageValue = null;
+        perfHomeChecks = null;
+        perfRamFollowUp = null;
+        perfAutoAction = null;
         benchmarkValue = null;
         memoryTrendView = null;
         processScanStatus = null;
@@ -880,6 +894,8 @@ public final class ManagerActivity extends Activity {
     private void showPage(String page) {
         if (pageContent == null) { currentPage = page; return; }
         if (!"DESEMPENHO".equals(page)) {
+            scanGeneration++;
+            cleanupGeneration++;
             stopPerformanceMonitor();
             if (processResults != null) processResults.removeAllViews();
             currentCandidates.clear();
@@ -917,6 +933,9 @@ public final class ManagerActivity extends Activity {
         perfTrimValue = null;
         perfHomeLatencyValue = null;
         perfHomeAverageValue = null;
+        perfHomeChecks = null;
+        perfRamFollowUp = null;
+        perfAutoAction = null;
         benchmarkValue = null;
         memoryTrendView = null;
         processScanStatus = null;
@@ -935,6 +954,7 @@ public final class ManagerActivity extends Activity {
         if (readerValue != null) readerValue.setText(watcherState(
                 getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)));
         if (outcomeValue != null) outcomeValue.setText(Guard.lastHomeOutcome());
+        if (perfHomeChecks != null) perfHomeChecks.setText(Guard.homeDiagnostics());
         if (alarmStateValue != null) alarmStateValue.setText(alarmState());
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
@@ -1640,7 +1660,10 @@ public final class ManagerActivity extends Activity {
         boolean autoGuardianOn = RamGuardian.isAutoEnabled(this);
         addLine(live, "Limpeza automática de RAM", autoCleanupStatus(true));
         addLine(live, "Último app preservado", RamGuardian.getLastProtectedUserAppDisplay(this));
-        addLine(live, "Última ação automática", RamGuardian.getLastAutoActionSummary(this));
+        perfAutoAction = addLine(live, "Última ação automática", RamGuardian.getLastAutoActionSummary(this));
+        if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
+            perfRamFollowUp = addLine(live, "Segunda leitura na sessão", RamGuardian.followUpSummary());
+        }
         if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             addButton(live, autoGuardianOn
                     ? "Desativar limpeza automática de RAM"
@@ -1657,11 +1680,11 @@ public final class ManagerActivity extends Activity {
         }
 
         LinearLayout processes = card();
-        addCardHeader(processes, "Escaneamento por tier", "Apps em segundo plano");
+        addCardHeader(processes, "Análise por prioridade", "Apps em segundo plano");
         TextView processNote = text(
                 Build.VERSION.SDK_INT <= 28
                         ? "Preserva launchers, workers de sincronização de cards (SmartTube/Nuvio/HBO), último app e caches leves."
-                        : "Android 10+: usa Uso de Apps para listar apenas apps ociosos sem causar reinícios a frio; a visibilidade varia por firmware.",
+                        : "Android 10+: usa Uso de Apps para listar apenas apps ociosos; a visibilidade varia por firmware.",
                 12, MUTED, false);
         processNote.setGravity(Gravity.TOP);
         LinearLayout.LayoutParams processNoteLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1728,6 +1751,7 @@ public final class ManagerActivity extends Activity {
         perfFrameValue = addMetricLine(render, "Quadros lentos da interface", "Coletando…");
         perfHomeLatencyValue = addLine(render, "Última janela medida após HOME", homeLatencySummary());
         perfHomeAverageValue = addLine(render, "Média HOME → launcher", homeAverageSummary());
+        perfHomeChecks = addLine(render, "HOME nesta sessão do Guard", Guard.homeDiagnostics());
         addDivider(render);
         benchmarkValue = text(history.getString("last_benchmark", "Nenhum teste executado nesta instalação."), 12, MUTED, false);
         benchmarkValue.setGravity(Gravity.TOP);
@@ -1884,6 +1908,13 @@ public final class ManagerActivity extends Activity {
         if (perfTrimValue != null) perfTrimValue.setText(lastTrimSummary());
         if (perfHomeLatencyValue != null) perfHomeLatencyValue.setText(homeLatencySummary());
         if (perfHomeAverageValue != null) perfHomeAverageValue.setText(homeAverageSummary());
+        if (perfRamFollowUp != null && !RamGuardian.followUpSummary().contentEquals(perfRamFollowUp.getText())) {
+            perfRamFollowUp.setText(RamGuardian.followUpSummary());
+        }
+        if (perfAutoAction != null) {
+            String action = RamGuardian.getLastAutoActionSummary(this);
+            if (!action.contentEquals(perfAutoAction.getText())) perfAutoAction.setText(action);
+        }
         if (perfFrameValue != null) {
             if (frameCount == 0L) perfFrameValue.setText("Aguardando quadros…");
             else {
@@ -1953,6 +1984,7 @@ public final class ManagerActivity extends Activity {
         final boolean activeWorker;
         long pssKb;
         int processCount;
+        int tier = RamCleanupPolicy.TIER_CACHED;
 
         ProcessCandidate(String packageName, String label, String category, boolean autoRestartRisk, boolean activeWorker, long pssKb) {
             this.packageName = packageName;
@@ -2114,13 +2146,14 @@ public final class ManagerActivity extends Activity {
                             } else if (workerActive) {
                                 category = "Sincronização de cards ativa (protegida no lote)";
                             } else if (knownRestart) {
-                                category = "Rebote confirmado pelo sistema";
+                                category = "Novo PID observado após limpeza";
                             } else if (isAmazonFamily) {
-                                category = restartProne ? "Serviço Amazon (pode reiniciar)" : "App Amazon em cache (seguro)";
+                                category = restartProne ? "Serviço Amazon (pode reiniciar)" : "App Amazon em cache";
                             } else {
-                                category = restartProne ? "Serviço em 2º plano (pode reiniciar)" : "App em cache (ganho real)";
+                                category = restartProne ? "Serviço em 2º plano (pode reiniciar)" : "App em cache";
                             }
                             ProcessCandidate candidate = new ProcessCandidate(chosen, label, category, restartProne, workerActive, totalPss);
+                            candidate.tier = RamCleanupPolicy.classifyTier(minImp);
                             Integer procCount = procCountByPkg.get(chosen);
                             if (procCount != null && procCount.intValue() > 1) candidate.processCount = procCount.intValue();
                             found.add(candidate);
@@ -2234,7 +2267,8 @@ public final class ManagerActivity extends Activity {
     }
 
     private void addProcessCandidateRow(final ProcessCandidate candidate) {
-        boolean portrait = isPortrait();
+        Configuration config = getResources().getConfiguration();
+        boolean portrait = isPortrait() || config.screenWidthDp < 144 + 500 * Math.max(1f, config.fontScale);
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
@@ -2350,7 +2384,7 @@ public final class ManagerActivity extends Activity {
         for (ProcessCandidate c : safeTargets) totalKb += c.pssKb;
         String summary = totalKb > 0L
                 ? safeTargets.size() + " app(s) em cache somando " + formatBytes(totalKb * 1024L) + " de PSS."
-                : safeTargets.size() + " app(s) recentes elegíveis.";
+                : safeTargets.size() + " app(s) ociosos elegíveis.";
         new AlertDialog.Builder(this)
                 .setTitle("Liberar RAM segura?")
                 .setMessage(summary + "\n\nApps com sincronização ativa de cards e serviços Amazon protegidos foram excluídos do lote.")
@@ -2370,19 +2404,14 @@ public final class ManagerActivity extends Activity {
         if (!snapshot.isEmpty()) executeSafeCleanup(snapshot, snapshot.size() + " app(s)");
     }
 
-    private boolean isActiveWorkerAtCleanup(ActivityManager am, ProcessCandidate candidate) {
-        if (candidate == null || am == null) return true;
-        if (Build.VERSION.SDK_INT > 28) {
-            // Android 10+ may hide other apps' processes/reasons. Avoid guessing for known
-            // channel-sync apps; a candidate previously marked active remains protected too.
-            return candidate.activeWorker || RamCleanupPolicy.isChannelSyncPackage(candidate.packageName);
-        }
-        return RamGuardian.hasActiveWorkerPackageNow(am, candidate.packageName);
-    }
-
     private void executeSafeCleanup(final List<ProcessCandidate> targets, final String labelSummary) {
         if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             setGlobalNotice("Nenhum processo foi encerrado: Android 14/API 34+ bloqueia essa operação para apps comuns.");
+            return;
+        }
+        final long navigation = RamGuardian.navigationSnapshot();
+        if (navigation < 0L) {
+            setGlobalNotice("Aguarde a conclusão do HOME antes de iniciar a limpeza.");
             return;
         }
         final int runId = ++cleanupGeneration;
@@ -2429,10 +2458,12 @@ public final class ManagerActivity extends Activity {
             final Map<String, Set<Integer>> pidsBefore = new HashMap<>();
             long revalidatedPssKb = 0L;
             for (ProcessCandidate candidate : targets) {
+                if (runId != cleanupGeneration || !RamGuardian.canContinue(navigation)) break;
                 if (protectedRecent.contains(candidate.packageName)
                         || candidate.packageName.equals(lastProtectedApp)
                         || isProtectedCriticalPackage(candidate.packageName, protectedHelpers)) continue;
-                if (isActiveWorkerAtCleanup(am, candidate)) {
+                if (candidate.activeWorker || (Build.VERSION.SDK_INT > 28
+                        && RamCleanupPolicy.isChannelSyncPackage(candidate.packageName))) {
                     protectedWorkerPkgs.add(candidate.packageName);
                     continue;
                 }
@@ -2444,18 +2475,16 @@ public final class ManagerActivity extends Activity {
 
                     long currentPss = 0L;
                     if (Build.VERSION.SDK_INT <= 28) {
-                        Set<Integer> beforeSet = RamGuardian.snapshotBackgroundPids(am, candidate.packageName);
+                        Set<Integer> beforeSet = RamGuardian.snapshotBackgroundPids(am, candidate.packageName, candidate.tier);
                         currentPss = RamGuardian.measureBackgroundPss(am, beforeSet);
                         if (currentPss <= 0L || beforeSet.isEmpty()) continue;
+                        // Re-check worker state, priority and PID identity after measuring PSS.
+                        if (!RamVerification.unchanged(beforeSet, RamGuardian.snapshotBackgroundPids(
+                                am, candidate.packageName, candidate.tier))) continue;
                         pidsBefore.put(candidate.packageName, beforeSet);
                     }
-                    // Re-check after package/PID/PSS inspection so a sync started during
-                    // validation is not interrupted by the manual cleanup action.
-                    if (isActiveWorkerAtCleanup(am, candidate)) {
-                        protectedWorkerPkgs.add(candidate.packageName);
-                        pidsBefore.remove(candidate.packageName);
-                        continue;
-                    }
+                    if (runId != cleanupGeneration || !RamGuardian.canContinue(navigation)) break;
+                    if (candidate.packageName.equals(RamGuardian.getLastProtectedUserApp(this))) continue;
                     am.killBackgroundProcesses(candidate.packageName);
                     requestedPkgs.add(candidate.packageName);
                     revalidatedPssKb += currentPss;

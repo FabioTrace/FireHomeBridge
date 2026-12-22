@@ -1,8 +1,12 @@
 # Andamento do Fire Home Bridge
 
-**21/12/2026 · Prévia 4.0.2 · Código 45**
+**22/12/2026 · 4.0.3 em validação · Código 46**
 
-O [APK publicado](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.2-build.21) está disponível para testes. A próxima etapa é validar a atualização no Fire TV, preservando a instalação 4.0.0 ou 4.0.1. A versão estável continua pendente.
+A 4.0.3 preserva a verificação do HOME após descartes e separa a avaliação de memória da transição do launcher. Veja o [histórico](../CHANGELOG.md) e o [roteiro de validação](VALIDACAO.md).
+
+### Última prévia publicada
+
+O [APK publicado](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.2-build.21) está disponível para testes. A próxima etapa é validar a atualização no Fire TV, preservando a instalação 4.0.0, 4.0.1 ou 4.0.2. A versão estável continua pendente.
 
 ## O que já foi entregue
 
@@ -24,9 +28,9 @@ O [APK publicado](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0
 | HOME e launchers | A tela inicial distingue launcher principal, recuperação e resultado inconclusivo. Uma consulta sem destino não confirma a chegada. | Comparar o resultado com a tela da TV após toques isolados e em sequência. Observar flashes e aberturas tardias. |
 | Memória | As limpezas manual e automática usam uma consulta por lote na verificação. O relatório distingue PID mantido, novo PID, prioridade elevada, ausência e leitura inconclusiva. | Conferir a variação de RAM disponível, a reprodução de mídia e o custo de reabrir apps. Ainda não há ganho de desempenho comprovado na TV. |
 
-## Para concluir a validação da 4.0.2
+## Para concluir a validação da 4.0.3
 
-Usar o [roteiro no aparelho](VALIDACAO.md) com a compilação 21. Registrar o resultado de cada item como aprovado, falhou ou inconclusivo. Os testes da 4.0.0 servem de referência para a comparação.
+Usar o [roteiro no aparelho](VALIDACAO.md) com o APK assinado da 4.0.3 após a publicação da prévia. Registrar o resultado de cada item como aprovado, falhou ou inconclusivo. Os testes da 4.0.0 servem de referência para a comparação.
 
 - [ ] Atualizar sem desinstalar e conferir dados, permissões, Acessibilidade e launcher escolhido.
 - [ ] Percorrer as telas com o controle e verificar os limites dos botões.

@@ -44,6 +44,10 @@ final class RamVerification {
         }
     }
 
+    static boolean unchanged(Set<Integer> measured, Set<Integer> current) {
+        return measured != null && !measured.isEmpty() && measured.equals(current);
+    }
+
     Set<Integer> eligiblePids(String pkg) {
         Set<Integer> group = pids.get(pkg);
         if (group == null || active.contains(pkg) || ambiguous.contains(pkg)

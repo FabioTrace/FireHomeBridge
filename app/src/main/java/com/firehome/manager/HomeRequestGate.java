@@ -24,6 +24,7 @@ final class HomeRequestGate {
     static final int MAX_RECOVERIES_PER_WINDOW = 3;
 
     private final ArrayDeque<Long> acceptedRecoveries = new ArrayDeque<>();
+    private int earlyBounce, windowBounce, trailing;
     private long lastEarlyAccepted;
     private long lastWindowAccepted;
     private long lastRecoveryAccepted;
@@ -56,6 +57,7 @@ final class HomeRequestGate {
             // the next real remote press while the prior launcher is still opening.
             if (lastEarlyAccepted > 0L && now >= lastEarlyAccepted
                     && now - lastEarlyAccepted < EARLY_DEBOUNCE_MS) {
+                earlyBounce++;
                 return false;
             }
             lastEarlyAccepted = now;
@@ -67,12 +69,14 @@ final class HomeRequestGate {
             // earlier signal. Ignore it for a bounded interval without changing lastEarly.
             if (lastEarlyAccepted > 0L && now >= lastEarlyAccepted
                     && now - lastEarlyAccepted < EARLY_WINDOW_TRAILING_SUPPRESSION_MS) {
+                trailing++;
                 return false;
             }
             // Accessibility-only fallback: it has no EARLY event, so use its own very short
             // debounce. This intentionally permits fast consecutive HOME transitions.
             if (lastWindowAccepted > 0L && now >= lastWindowAccepted
                     && now - lastWindowAccepted < WINDOW_DEBOUNCE_MS) {
+                windowBounce++;
                 return false;
             }
             lastWindowAccepted = now;
@@ -80,6 +84,11 @@ final class HomeRequestGate {
         }
 
         return false;
+    }
+
+    synchronized String summary() {
+        return "Antecipados repetidos " + earlyBounce + " · janelas repetidas " + windowBounce
+                + " · janelas após sinal " + trailing;
     }
 
     synchronized void reset() {
