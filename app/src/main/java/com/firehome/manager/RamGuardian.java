@@ -1,5 +1,6 @@
 package com.firehome.manager;
 
+import com.firehome.manager.RamDecisions.Reason;
 import android.app.ActivityManager;
 import android.app.AppOpsManager;
 import android.app.usage.UsageEvents;
@@ -94,11 +95,20 @@ final class RamGuardian {
     private static volatile String lastUserAppPkg;
     private static volatile long lastAutoRunElapsedMs;
     private static volatile long lastEvaluateElapsedMs;
+    private static final RamDecisions DECISIONS = new RamDecisions();
     private static final RamWorkGate WORK = new RamWorkGate();
     private static volatile String followUp = "Aguardando limpeza automática";
 
     static void navigationChanged(boolean busy) { WORK.navigationChanged(busy); }
     static long navigationSnapshot() { return WORK.snapshot(); }
+    static String decisionSummary() { return DECISIONS.summary() + "\n" + WORK.summary(); }
+    static long beginManual(long snapshot) { return WORK.beginManual(snapshot, SystemClock.elapsedRealtime()); }
+    static void endManual(long ticket) { WORK.release(ticket); }
+    static void manualSent(long ticket, String pkg) {
+        long now = SystemClock.elapsedRealtime();
+        WORK.sent(ticket, now + VERIFY_DELAY_MS);
+        recordRecentKill(pkg, now);
+    }
     static boolean canContinue(long ticket) { return WORK.current(ticket); }
     static String followUpSummary() { return followUp; }
 
@@ -262,35 +272,22 @@ final class RamGuardian {
             long now = System.currentTimeMillis();
             UsageEvents events = usm.queryEvents(now - IDLE_LOOKBACK_MS, now);
             if (events == null) return null;
-            final Map<String, Long> lastBackground = new HashMap<>();
-            Map<String, Long> lastForeground = new HashMap<>();
+            RamUsage usage = new RamUsage();
             UsageEvents.Event event = new UsageEvents.Event();
             while (events.hasNextEvent()) {
-                events.getNextEvent(event);
-                String pkg = event.getPackageName();
-                if (pkg == null) continue;
-                int type = event.getEventType();
-                if (type == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                    lastForeground.put(pkg, Long.valueOf(event.getTimeStamp()));
-                } else if (type == UsageEvents.Event.MOVE_TO_BACKGROUND || type == EVENT_ACTIVITY_STOPPED) {
-                    lastBackground.put(pkg, Long.valueOf(event.getTimeStamp()));
+                if (!events.getNextEvent(event)) return null;
+                RamUsage.Event kind;
+                switch (event.getEventType()) {
+                    case UsageEvents.Event.MOVE_TO_FOREGROUND: kind = RamUsage.Event.RESUME; break;
+                    case UsageEvents.Event.MOVE_TO_BACKGROUND: kind = RamUsage.Event.PAUSE; break;
+                    case EVENT_ACTIVITY_STOPPED: kind = RamUsage.Event.STOP; break;
+                    case UsageEvents.Event.FOREGROUND_SERVICE_START: kind = RamUsage.Event.SERVICE_START; break;
+                    case UsageEvents.Event.FOREGROUND_SERVICE_STOP: kind = RamUsage.Event.SERVICE_STOP; break;
+                    default: continue;
                 }
+                usage.record(event.getPackageName(), event.getClassName(), event.getTimeStamp(), kind);
             }
-            long cutoff = now - keepWarmMs;
-            List<String> out = new ArrayList<>();
-            for (Map.Entry<String, Long> e : lastBackground.entrySet()) {
-                Long fg = lastForeground.get(e.getKey());
-                long bg = e.getValue().longValue();
-                if (fg != null && fg.longValue() > bg) continue;
-                if (bg >= cutoff) continue;
-                out.add(e.getKey());
-            }
-            Collections.sort(out, new Comparator<String>() {
-                @Override public int compare(String a, String b) {
-                    return Long.compare(lastBackground.get(a).longValue(), lastBackground.get(b).longValue());
-                }
-            });
-            return out;
+            return usage.idleBefore(now - keepWarmMs);
         } catch (Throwable ignored) {
             return null;
         }
@@ -441,15 +438,24 @@ final class RamGuardian {
         if (context == null || !RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)
                 || !isAutoEnabled(context)) return;
         long now = SystemClock.elapsedRealtime();
-        if (lastAutoRunElapsedMs > 0L && now - lastAutoRunElapsedMs < AUTO_COOLDOWN_MS) return;
-        long ticket = WORK.reserve();
+        if (lastAutoRunElapsedMs > 0L && now - lastAutoRunElapsedMs < AUTO_COOLDOWN_MS) {
+            DECISIONS.record(trigger, Reason.LIMITED);
+            return;
+        }
+        long ticket = WORK.reserve(now);
         if (ticket < 0L) return;
         Context app = context.getApplicationContext();
         MAIN.postDelayed(() -> {
             if (!WORK.current(ticket)) return;
             WORKER.execute(() -> {
+                if (!WORK.beginAuto(ticket)) return;
                 try {
-                    if (WORK.current(ticket)) evaluateAndTrim(app, trigger, ticket);
+                    Reason result = evaluateAndTrim(app, trigger, ticket);
+                    DECISIONS.record(trigger, WORK.current(ticket) || result == Reason.SENT
+                            ? result : Reason.CANCELLED);
+                } catch (RuntimeException unavailable) {
+                    DECISIONS.record(trigger, Reason.UNAVAILABLE);
+                    Log.w(ProductIdentity.LOG_TAG, "Falha na avaliação de memória", unavailable);
                 } finally {
                     WORK.release(ticket);
                 }
@@ -498,11 +504,14 @@ final class RamGuardian {
         return readProcesses(am, Collections.singletonList(pkg), pkg, tier).eligiblePids(pkg);
     }
 
-    static String verifySent(ActivityManager am, List<String> sent, Map<String, Set<Integer>> before) {
+    static String verifySent(ActivityManager am, List<String> sent, Map<String, Set<Integer>> before, long ticket) {
         if (Build.VERSION.SDK_INT >= 29) return "Apps com solicitação enviada: " + sent.size()
                 + " (PID não verificável na API 29+)";
         RamVerification.Report report = readProcesses(am, sent, null, -1).report(sent, before);
-        for (String pkg : report.restarted) rememberAutoRestarted(pkg);
+        // A new PID after navigation might be a deliberate reopen.
+        if (WORK.current(ticket)) {
+            for (String pkg : report.restarted) rememberAutoRestarted(pkg);
+        }
         return report.summary();
     }
 
@@ -554,13 +563,15 @@ final class RamGuardian {
             Set<String> recent = new HashSet<>();
             UsageEvents.Event event = new UsageEvents.Event();
             while (events.hasNextEvent()) {
-                events.getNextEvent(event);
+                if (!events.getNextEvent(event)) return null;
                 String pkg = event.getPackageName();
                 if (pkg == null) continue;
                 int type = event.getEventType();
                 if (type == UsageEvents.Event.MOVE_TO_FOREGROUND
                         || type == UsageEvents.Event.MOVE_TO_BACKGROUND
-                        || type == EVENT_ACTIVITY_STOPPED) {
+                        || type == EVENT_ACTIVITY_STOPPED
+                        || type == UsageEvents.Event.FOREGROUND_SERVICE_START
+                        || type == UsageEvents.Event.FOREGROUND_SERVICE_STOP) {
                     recent.add(pkg);
                 }
             }
@@ -571,36 +582,31 @@ final class RamGuardian {
         }
     }
 
-    private static void evaluateAndTrim(Context app, String triggerSource, long ticket) {
-        if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
-            app.getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE).edit()
-                    .putString(KEY_LAST_ACTION, "Monitoramento passivo: Android 14+ bloqueia encerramento de processos de outros aplicativos.")
-                    .apply();
-            return;
-        }
-        if (!isAutoEnabled(app)) return;
+    private static Reason evaluateAndTrim(Context app, String triggerSource, long ticket) {
+        if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)
+                || !isAutoEnabled(app)) return Reason.CANCELLED;
         if (!hasUsageAccess(app)) {
             SharedPreferences prefs = app.getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE);
             String waiting = "Aguardando permissão de Uso de Apps para preservar apps recentes";
             if (!waiting.equals(prefs.getString(KEY_LAST_ACTION, null))) {
                 prefs.edit().putString(KEY_LAST_ACTION, waiting).apply();
             }
-            return;
+            return Reason.USAGE;
         }
         long nowElapsed = SystemClock.elapsedRealtime();
-        if (lastAutoRunElapsedMs > 0L && nowElapsed - lastAutoRunElapsedMs < AUTO_COOLDOWN_MS) return;
+        if (lastAutoRunElapsedMs > 0L && nowElapsed - lastAutoRunElapsedMs < AUTO_COOLDOWN_MS) return Reason.LIMITED;
 
         ActivityManager am = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
-        if (am == null) return;
+        if (am == null) return Reason.UNAVAILABLE;
         ActivityManager.MemoryInfo before = new ActivityManager.MemoryInfo();
         try { am.getMemoryInfo(before); }
-        catch (Throwable ignored) { return; }
+        catch (Throwable ignored) { return Reason.UNAVAILABLE; }
 
         long total = before.totalMem;
         long pressureFloor = RamCleanupPolicy.computePressureFloorBytes(total, before.threshold);
         boolean needsTrim = RamCleanupPolicy.underPressure(before.lowMemory, before.availMem, pressureFloor);
-        if (!needsTrim) return;
-        if (lastEvaluateElapsedMs > 0L && nowElapsed - lastEvaluateElapsedMs < EVALUATE_MIN_INTERVAL_MS) return;
+        if (!needsTrim) return Reason.NORMAL;
+        if (lastEvaluateElapsedMs > 0L && nowElapsed - lastEvaluateElapsedMs < EVALUATE_MIN_INTERVAL_MS) return Reason.LIMITED;
         lastEvaluateElapsedMs = nowElapsed;
 
         String protectedLastApp = getLastProtectedUserApp(app);
@@ -611,10 +617,10 @@ final class RamGuardian {
             List<ActivityManager.RunningAppProcessInfo> running;
             try { running = am.getRunningAppProcesses(); }
             catch (Throwable ignored) { running = null; }
-            if (running == null || running.isEmpty()) return;
+            if (running == null || running.isEmpty()) return Reason.UNAVAILABLE;
 
             Set<String> recentUsage = collectRecentUsedPackages(app, Math.max(90_000L, getKeepWarmMinutes(app) * 60_000L));
-            if (recentUsage == null) return;
+            if (recentUsage == null) return Reason.UNAVAILABLE;
 
             Set<String> blockedActivePkgs = new HashSet<>();
             for (ActivityManager.RunningAppProcessInfo proc : running) {
@@ -672,14 +678,14 @@ final class RamGuardian {
                 candidateImps.add(Integer.valueOf(proc.importance));
             }
 
-            if (candidatePids.isEmpty() || !WORK.current(ticket)) return;
+            if (candidatePids.isEmpty() || !WORK.current(ticket)) return Reason.NO_TARGET;
             int[] pids = new int[candidatePids.size()];
             for (int i = 0; i < pids.length; i++) pids[i] = candidatePids.get(i).intValue();
 
             Debug.MemoryInfo[] memInfos;
             try { memInfos = am.getProcessMemoryInfo(pids); }
             catch (Throwable ignored) { memInfos = null; }
-            if (memInfos == null || memInfos.length != pids.length) return;
+            if (memInfos == null || memInfos.length != pids.length) return Reason.UNAVAILABLE;
 
             Map<String, Long> byPkg = new HashMap<>();
             Map<String, Set<Integer>> measured = new HashMap<>();
@@ -718,7 +724,7 @@ final class RamGuardian {
                 targets.add(new BgTarget(pkg, pssKb, minLru, RamCleanupPolicy.classifyTier(minImp), measured.get(pkg)));
             }
             if (!before.lowMemory && totalPotentialPssKb < RamCleanupPolicy.MIN_USEFUL_CYCLE_RECLAIM_KB) {
-                return;
+                return targets.isEmpty() ? Reason.NO_TARGET : Reason.SMALL;
             }
             Collections.sort(targets, new Comparator<BgTarget>() {
                 @Override public int compare(BgTarget a, BgTarget b) {
@@ -731,7 +737,8 @@ final class RamGuardian {
             });
         } else {
             List<String> idle = collectIdleBackgroundPackages(app, getKeepWarmMinutes(app) * 60_000L);
-            if (idle == null || idle.isEmpty()) return;
+            if (idle == null) return Reason.UNAVAILABLE;
+            if (idle.isEmpty()) return Reason.NO_TARGET;
             for (int i = 0; i < idle.size(); i++) {
                 String pkg = idle.get(i);
                 if (isLastProtectedUserApp(pkg, protectedLastApp)
@@ -754,12 +761,14 @@ final class RamGuardian {
             });
         }
 
-        if (targets.isEmpty() || !WORK.current(ticket) || !isAutoEnabled(app) || !hasUsageAccess(app)) return;
+        if (targets.isEmpty()) return Reason.NO_TARGET;
+        if (!WORK.current(ticket) || !isAutoEnabled(app)) return Reason.CANCELLED;
+        if (!hasUsageAccess(app)) return Reason.USAGE;
         // Usage/PSS collection can outlast a short pressure spike.
         try { am.getMemoryInfo(before); }
-        catch (RuntimeException unavailable) { return; }
+        catch (RuntimeException unavailable) { return Reason.UNAVAILABLE; }
         pressureFloor = RamCleanupPolicy.computePressureFloorBytes(before.totalMem, before.threshold);
-        if (!RamCleanupPolicy.underPressure(before.lowMemory, before.availMem, pressureFloor)) return;
+        if (!RamCleanupPolicy.underPressure(before.lowMemory, before.availMem, pressureFloor)) return Reason.RELIEVED;
         final List<String> attempted = new ArrayList<>();
         final Map<String, Set<Integer>> pidsBeforeSnapshot = new HashMap<>();
         final Set<String> killThrewSet = new HashSet<>();
@@ -794,7 +803,7 @@ final class RamGuardian {
                         failure);
             }
         }
-        if (attempted.isEmpty()) return;
+        if (attempted.isEmpty()) return Reason.CHANGED;
         lastAutoRunElapsedMs = SystemClock.elapsedRealtime();
 
         Log.i(ProductIdentity.LOG_TAG, "ramGuardian: trim=" + triggerSource
@@ -807,6 +816,7 @@ final class RamGuardian {
         final long availBefore = before.availMem;
         final String protectedSnapshot = protectedLastApp;
         if (!sent.isEmpty()) {
+            WORK.sent(ticket, lastAutoRunElapsedMs + VERIFY_DELAY_MS);
             followUp = "Aguardando segunda leitura";
             long started = SystemClock.elapsedRealtime();
             MAIN.postDelayed(() -> WORKER.execute(() -> observeLater(app, am, sent, pidsBeforeSnapshot,
@@ -815,8 +825,9 @@ final class RamGuardian {
             followUp = "Nenhuma solicitação enviada";
         }
         MAIN.postDelayed(() -> WORKER.execute(() ->
-                verifyPostTrim(app, am, triggerSource, sent, pidsBeforeSnapshot, killThrewSet, availBefore, protectedSnapshot)),
+                verifyPostTrim(app, am, triggerSource, sent, pidsBeforeSnapshot, killThrewSet, availBefore, protectedSnapshot, ticket)),
                 VERIFY_DELAY_MS);
+        return sent.isEmpty() ? Reason.FAILED : Reason.SENT;
     }
 
     // One passive follow-up per actual batch, before the next 30 s cooldown can end.
@@ -824,7 +835,7 @@ final class RamGuardian {
     private static void observeLater(Context app, ActivityManager am, List<String> sent,
             Map<String, Set<Integer>> before, long available, long started, long ticket) {
         if (!WORK.current(ticket) || !isAutoEnabled(app)) {
-            followUp = "Comparação interrompida após mudança de app ou configuração";
+            followUp = "Comparação interrompida por mudança de contexto ou limpeza manual";
             return;
         }
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
@@ -864,8 +875,8 @@ final class RamGuardian {
             Map<String, Set<Integer>> pidsBeforeSnapshot,
             Set<String> killThrewSet,
             long availBefore,
-            String protectedLastApp) {
-        String countText = verifySent(am, sent, pidsBeforeSnapshot);
+            String protectedLastApp, long ticket) {
+        String countText = verifySent(am, sent, pidsBeforeSnapshot, ticket);
         if (!killThrewSet.isEmpty()) countText += " · falhas no envio: " + killThrewSet.size();
         ActivityManager.MemoryInfo after = new ActivityManager.MemoryInfo();
         long availAfter = -1L;

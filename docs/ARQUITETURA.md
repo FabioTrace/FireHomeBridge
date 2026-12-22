@@ -22,6 +22,14 @@ Uma nova transição invalida tarefas de limpeza pendentes. A limpeza após o HO
 
 O lote automático mantém a verificação após 4 s. Se houve envio, o app agenda uma única leitura adicional para cerca de 25 s após o lote. Uma nova navegação detectada invalida a comparação. Essa leitura não encerra apps e não amplia o tempo de proteção por retorno de processos. A partir da API 29, a leitura adicional mostra somente a RAM do sistema. Na API 34 ou superior, o monitoramento permanece passivo.
 
+## Coordenação de memória e diagnóstico na 4.0.4
+
+O controle de execução permite apenas um lote por vez. Uma limpeza manual confirmada pode substituir uma avaliação automática que ainda está na fila. Após um envio, o controle reserva quatro segundos para a primeira medição. O intervalo por pacote de 15 minutos da limpeza automática também vale para pacotes que receberam solicitação manual. Uma troca de app detectada invalida o lote sem liberar uma operação ainda em curso. O sistema decide se atende cada solicitação.
+
+Nas APIs 29 a 33, RamUsage considera os eventos de seis horas de Uso de Apps. Exige parada de atividade, ausência de atividade ou serviço em primeiro plano ainda aberto nos eventos e o intervalo de preservação configurado. A pausa sozinha é insuficiente. A visibilidade dos eventos depende do sistema. Os serviços e atividades que não aparecem no histórico não podem ser identificados por esse mecanismo.
+
+RamDecisions registra os motivos das avaliações em memória. RamScanHistory mantém até 48 medições da última análise de candidatos da tela, sem histórico em disco. Duas leituras do mesmo pacote não comprovam que o mesmo processo permaneceu ativo no intervalo. A medição do PSS do Bridge usa o executor existente, com intervalo mínimo de seis segundos durante o monitoramento. As estatísticas do leitor reiniciam ao abrir uma sessão. O atraso de entrega vai da leitura à recepção no Guard e não mede o tempo do toque até a imagem.
+
 ## Privacidade
 
 A referência da versão do sistema e o aviso de atualização ficam no aparelho. O acesso aos logs permite ler eventos de sistema. A Acessibilidade é usada para sinais de navegação. A configuração do serviço desativa a leitura do conteúdo das janelas. O app usa a rede para funções de catálogo e download. Conceda apenas os acessos necessários e evite publicar históricos de uso e logs brutos.

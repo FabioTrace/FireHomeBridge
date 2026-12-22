@@ -141,9 +141,16 @@ public final class ManagerActivity extends Activity {
     private boolean frameMetricsRegistered;
     private boolean benchmarkRunning;
     private volatile int lastTrimLevelSeen = -1;
-    private int scanGeneration;
+    private final RamScanHistory ramScanHistory = new RamScanHistory();
+    private volatile int scanGeneration;
+    private volatile int monitorGeneration;
+    private boolean pssInFlight;
+    private long nextPssAt;
+    private TextView perfDecisions;
+    private TextView homeFloorValue;
     private boolean refreshProcessesOnReturn;
     private volatile int cleanupGeneration;
+    private int pendingManual = -1;
 
     private TextView perfRamValue;
     private TextView perfPressureValue;
@@ -353,6 +360,7 @@ public final class ManagerActivity extends Activity {
             }
         }
         refreshDynamicStatus();
+        if ("INÍCIO".equals(currentPage)) scheduleHomeRefresh();
         if ("DESEMPENHO".equals(currentPage)) startPerformanceMonitor();
         else if ("LAUNCHERS".equals(currentPage)) showPage("LAUNCHERS");
         cleanupInstalledApks();
@@ -447,6 +455,7 @@ public final class ManagerActivity extends Activity {
     private void releaseUiResources() {
         if (uiDetached) return;
         uiDetached = true;
+        ramScanHistory.begin(-1L);
         scanGeneration++;
         cleanupGeneration++;
         main.removeCallbacks(homeTicker);
@@ -465,6 +474,8 @@ public final class ManagerActivity extends Activity {
         outcomeValue = null;
         alarmStateValue = null;
         homeRamValue = null;
+        homeFloorValue = null;
+        perfDecisions = null;
         homeLatencyValue = null;
         homeAutoCleanupValue = null;
         homeOverrideValue = null;
@@ -912,6 +923,8 @@ public final class ManagerActivity extends Activity {
         outcomeValue = null;
         alarmStateValue = null;
         homeRamValue = null;
+        homeFloorValue = null;
+        perfDecisions = null;
         homeLatencyValue = null;
         homeAutoCleanupValue = null;
         homeOverrideValue = null;
@@ -962,11 +975,10 @@ public final class ManagerActivity extends Activity {
         }
         if ("INÍCIO".equals(currentPage)) {
             if (homeEngineStateValue != null) homeEngineStateValue.setText(homeEngineState());
-            if (homeRamValue != null) homeRamValue.setText(systemRamSummary());
+            updateHomeMemory();
             if (homeLatencyValue != null) homeLatencyValue.setText(homeLatencySummary());
             if (homeAutoCleanupValue != null) homeAutoCleanupValue.setText(autoCleanupStatus(false));
             if (homeOverrideValue != null) homeOverrideValue.setText(overrideContentionSummary());
-            updateRamBar(homeRamBar);
         } else if ("CONFIGURAÇÕES".equals(currentPage)) {
             if (settingsEngineStateValue != null) settingsEngineStateValue.setText(homeEngineState());
             if (settingsUsageStateValue != null) settingsUsageStateValue.setText(usageAccessSummary());
@@ -1082,9 +1094,9 @@ public final class ManagerActivity extends Activity {
         barLp.topMargin = dp(10);
         barLp.bottomMargin = dp(6);
         memory.addView(homeRamBar, barLp);
-        updateRamBar(homeRamBar);
-        homeRamValue = addLine(memory, "RAM disponível / total", systemRamSummary());
-        addLine(memory, "Piso calibrado / threshold", calibratedFloorSummary());
+        homeRamValue = addLine(memory, "RAM disponível / total", "Lendo…");
+        homeFloorValue = addLine(memory, "Piso calibrado / limite", "Lendo…");
+        updateHomeMemory();
         addLine(memory, "Memória do aplicativo", ownMemorySummary());
         homeAutoCleanupValue = addLine(memory, "Guardião 2º plano", autoCleanupStatus(false));
         addLine(memory, "Último app protegido", RamGuardian.getLastProtectedUserAppDisplay(this));
@@ -1122,8 +1134,12 @@ public final class ManagerActivity extends Activity {
         }
         pageContent.addView(grid, new LinearLayout.LayoutParams(-1, -2));
 
+        scheduleHomeRefresh();
+    }
+
+    private void scheduleHomeRefresh() {
         main.removeCallbacks(homeTicker);
-        main.post(homeTicker);
+        main.postDelayed(homeTicker, 3000L);
     }
 
     private int portraitTitleSize() {
@@ -1662,6 +1678,7 @@ public final class ManagerActivity extends Activity {
         addLine(live, "Último app preservado", RamGuardian.getLastProtectedUserAppDisplay(this));
         perfAutoAction = addLine(live, "Última ação automática", RamGuardian.getLastAutoActionSummary(this));
         if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
+            perfDecisions = addLine(live, "Avaliações automáticas na sessão", RamGuardian.decisionSummary());
             perfRamFollowUp = addLine(live, "Segunda leitura na sessão", RamGuardian.followUpSummary());
         }
         if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
@@ -1784,6 +1801,7 @@ public final class ManagerActivity extends Activity {
     private void startPerformanceMonitor() {
         if (performanceMonitorRunning || !"DESEMPENHO".equals(currentPage) || isFinishing()) return;
         performanceMonitorRunning = true;
+        nextPssAt = 0L;
         cpuPreviousWallMs = -1L;
         cpuPreviousMs = -1L;
         latestProcessCpuPercent = -1.0;
@@ -1805,6 +1823,7 @@ public final class ManagerActivity extends Activity {
     private void stopPerformanceMonitor() {
         if (!performanceMonitorRunning && !frameMetricsRegistered) return;
         performanceMonitorRunning = false;
+        monitorGeneration++;
         main.removeCallbacks(performanceTicker);
         if (frameMetricsRegistered) {
             try { if (getWindow() != null) getWindow().removeOnFrameMetricsAvailableListener(frameMetricsListener); }
@@ -1817,19 +1836,50 @@ public final class ManagerActivity extends Activity {
         }
     }
 
-    private void updateRamBar(RamBarView bar) {
-        if (bar == null) return;
+    private void updateHomeMemory() {
+        if (homeRamValue == null || homeFloorValue == null || homeRamBar == null) return;
         ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-        if (am == null) return;
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         try {
-            am.getMemoryInfo(info);
-            long floor = RamCleanupPolicy.computePressureFloorBytes(info.totalMem, info.threshold);
-            int color = ACCENT;
-            if (info.lowMemory || info.availMem <= info.threshold) color = CRIT;
-            else if (info.availMem <= floor) color = WARN;
-            bar.setData(info.availMem, info.totalMem, color);
-        } catch (Throwable ignored) { }
+            if (am != null) am.getMemoryInfo(info);
+        } catch (RuntimeException unavailable) { info = null; }
+        if (info == null || info.totalMem <= 0) {
+            homeRamValue.setText("Indisponível");
+            homeFloorValue.setText("Indisponível");
+            homeRamBar.setData(0L, 0L, MUTED);
+            return;
+        }
+        long floor = RamCleanupPolicy.computePressureFloorBytes(info.totalMem, info.threshold);
+        int color = info.lowMemory || info.availMem <= info.threshold ? CRIT
+                : info.availMem <= floor ? WARN : ACCENT;
+        homeRamBar.setData(info.availMem, info.totalMem, color);
+        homeRamValue.setText(formatBytes(info.availMem) + " disponível / " + formatBytes(info.totalMem));
+        homeFloorValue.setText(formatBytes(floor) + " / " + formatBytes(info.threshold));
+    }
+
+    private void requestOwnPss() {
+        long now = SystemClock.elapsedRealtime();
+        if (pssInFlight || now < nextPssAt || perfPssValue == null) return;
+        int session = monitorGeneration;
+        pssInFlight = true;
+        nextPssAt = now + 6000L;
+        workerExecutor.execute(() -> {
+            String sample = "Indisponível";
+            if (session == monitorGeneration) {
+                try {
+                    Debug.MemoryInfo own = new Debug.MemoryInfo();
+                    Debug.getMemoryInfo(own);
+                    sample = formatBytes(own.getTotalPss() * 1024L) + " · PSS próprio";
+                } catch (RuntimeException unavailable) { /* Keep the explicit unavailable state. */ }
+            }
+            final String result = sample;
+            main.post(() -> {
+                pssInFlight = false;
+                if (session == monitorGeneration && performanceMonitorRunning && perfPssValue != null) {
+                    perfPssValue.setText(result);
+                }
+            });
+        });
     }
 
     private void samplePerformance() {
@@ -1878,11 +1928,7 @@ public final class ManagerActivity extends Activity {
             if (perfPressureValue != null) perfPressureValue.setText("Indisponível");
         }
 
-        try {
-            Debug.MemoryInfo own = new Debug.MemoryInfo();
-            Debug.getMemoryInfo(own);
-            if (perfPssValue != null) perfPssValue.setText(formatBytes(own.getTotalPss() * 1024L) + " · PSS próprio");
-        } catch (Throwable t) { if (perfPssValue != null) perfPssValue.setText("Não fornecido pelo Fire OS"); }
+        requestOwnPss();
 
         Runtime runtime = Runtime.getRuntime();
         long heapUsed = runtime.totalMemory() - runtime.freeMemory();
@@ -1908,8 +1954,16 @@ public final class ManagerActivity extends Activity {
         if (perfTrimValue != null) perfTrimValue.setText(lastTrimSummary());
         if (perfHomeLatencyValue != null) perfHomeLatencyValue.setText(homeLatencySummary());
         if (perfHomeAverageValue != null) perfHomeAverageValue.setText(homeAverageSummary());
+        if (perfHomeChecks != null) {
+            String details = Guard.homeDiagnostics();
+            if (!details.contentEquals(perfHomeChecks.getText())) perfHomeChecks.setText(details);
+        }
         if (perfRamFollowUp != null && !RamGuardian.followUpSummary().contentEquals(perfRamFollowUp.getText())) {
             perfRamFollowUp.setText(RamGuardian.followUpSummary());
+        }
+        if (perfDecisions != null) {
+            String decisions = RamGuardian.decisionSummary();
+            if (!decisions.contentEquals(perfDecisions.getText())) perfDecisions.setText(decisions);
         }
         if (perfAutoAction != null) {
             String action = RamGuardian.getLastAutoActionSummary(this);
@@ -1984,6 +2038,7 @@ public final class ManagerActivity extends Activity {
         final boolean activeWorker;
         long pssKb;
         int processCount;
+        long priorKb, priorSeconds;
         int tier = RamCleanupPolicy.TIER_CACHED;
 
         ProcessCandidate(String packageName, String label, String category, boolean autoRestartRisk, boolean activeWorker, long pssKb) {
@@ -2046,8 +2101,9 @@ public final class ManagerActivity extends Activity {
 
             String lastProtectedApp = RamGuardian.getLastProtectedUserApp(this);
             long keepWarmMs = Math.max(90_000L, RamGuardian.getKeepWarmMinutes(this) * 60_000L);
-            Set<String> protectedRecent = collectRecentlyActivePackages(keepWarmMs);
-            if (protectedRecent == null) {
+            if (generation != scanGeneration) return;
+            Set<String> protectedRecent = pssExposed ? collectRecentlyActivePackages(keepWarmMs) : null;
+            if (pssExposed && protectedRecent == null) {
                 postScanError(generation, "Não foi possível ler o histórico de Uso de Apps. Nenhum processo será listado para limpeza até a consulta funcionar.");
                 return;
             }
@@ -2075,6 +2131,7 @@ public final class ManagerActivity extends Activity {
                 Map<String, Boolean> activeWorkerMap = new HashMap<>();
                 Map<String, PackageInfo> pkgInfoCache = new HashMap<>();
                 for (ActivityManager.RunningAppProcessInfo proc : running) {
+                    if (generation != scanGeneration) return;
                     if (proc == null || proc.pid <= 0 || proc.uid == android.os.Process.myUid()
                             || proc.importance < ActivityManager.RunningAppProcessInfo.IMPORTANCE_SERVICE
                             || proc.pkgList == null || proc.pkgList.length == 0) {
@@ -2104,6 +2161,7 @@ public final class ManagerActivity extends Activity {
                     scanPids.add(Integer.valueOf(proc.pid));
                     scanImps.add(Integer.valueOf(proc.importance));
                 }
+                if (generation != scanGeneration) return;
                 if (!scanPids.isEmpty()) {
                     int[] pidArray = new int[scanPids.size()];
                     for (int i = 0; i < pidArray.length; i++) pidArray[i] = scanPids.get(i).intValue();
@@ -2174,7 +2232,9 @@ public final class ManagerActivity extends Activity {
                     return;
                 }
                 for (String pkg : idlePackages) {
-                    if (isProtectedCriticalPackage(pkg, protectedHelpers) || protectedRecent.contains(pkg) || pkg.equals(lastProtectedApp)) continue;
+                    if (generation != scanGeneration) return;
+                    if (isProtectedCriticalPackage(pkg, protectedHelpers) || pkg.equals(lastProtectedApp)
+                            || RamCleanupPolicy.isChannelSyncPackage(pkg)) continue;
                     if (RamGuardian.isAmazonProtected(pkg)
                             || RamGuardian.isAutoRestarted(pkg)) continue;
                     try {
@@ -2206,12 +2266,21 @@ public final class ManagerActivity extends Activity {
     }
 
     private void postScanResult(int generation, List<ProcessCandidate> found, String emptyMessage) {
+        long measuredAt = SystemClock.elapsedRealtime();
         main.post(() -> {
             if (isFinishing() || generation != scanGeneration || !"DESEMPENHO".equals(currentPage)) return;
             if (processResults == null || processScanStatus == null) return;
             processResults.removeAllViews();
             currentCandidates.clear();
             currentCandidates.addAll(found);
+            if (Build.VERSION.SDK_INT <= 28) {
+                for (ProcessCandidate c : found) {
+                    c.priorKb = ramScanHistory.priorKb(c.packageName, measuredAt);
+                    c.priorSeconds = ramScanHistory.elapsedSeconds(measuredAt);
+                }
+                ramScanHistory.begin(measuredAt);
+                for (ProcessCandidate c : found) ramScanHistory.add(c.packageName, c.pssKb);
+            }
             updateBatchButtonState();
 
             if (found.isEmpty()) {
@@ -2231,7 +2300,7 @@ public final class ManagerActivity extends Activity {
                 processScanStatus.setText(batchCount + " app(s) em cache elegíveis (" + formatBytes(batchPssKb * 1024L)
                         + " PSS) + " + (found.size() - batchCount) + " protegido(s) ou serviço(s) ativo(s).");
             } else if (batchCount > 0) {
-                processScanStatus.setText(batchCount + " app(s) recente(s) elegível(is) para limpeza segura.");
+                processScanStatus.setText(batchCount + " app(s) ocioso(s) elegível(is) para limpeza.");
             } else {
                 processScanStatus.setText(found.size() + " app(s) encontrados, mas todos são serviços/workers protegidos no lote.");
             }
@@ -2302,6 +2371,10 @@ public final class ManagerActivity extends Activity {
         String detailText = candidate.pssKb > 0L
                 ? formatBytes(candidate.pssKb * 1024L) + " PSS · " + candidate.processCount + " proc · " + candidate.category
                 : candidate.category;
+        if (candidate.priorKb > 0 && candidate.pssKb > 0) {
+            detailText += "\nPSS anterior " + formatBytes(candidate.priorKb * 1024L)
+                    + " · intervalo " + (candidate.priorSeconds > 0 ? candidate.priorSeconds + " s" : "< 1 s");
+        }
         TextView detail = text(detailText, 11, candidate.activeWorker ? WARN : MUTED, false);
         info.addView(name);
         info.addView(detail);
@@ -2409,139 +2482,164 @@ public final class ManagerActivity extends Activity {
             setGlobalNotice("Nenhum processo foi encerrado: Android 14/API 34+ bloqueia essa operação para apps comuns.");
             return;
         }
-        final long navigation = RamGuardian.navigationSnapshot();
-        if (navigation < 0L) {
+        if (pendingManual == cleanupGeneration) {
+            setGlobalNotice("Aguarde o resultado da limpeza atual.");
+            return;
+        }
+        final long snapshot = RamGuardian.navigationSnapshot();
+        if (snapshot < 0L) {
             setGlobalNotice("Aguarde a conclusão do HOME antes de iniciar a limpeza.");
             return;
         }
         final int runId = ++cleanupGeneration;
+        pendingManual = runId;
         if (processScanStatus != null) processScanStatus.setText("Revalidando e encerrando processos em segundo plano…");
         if (processCleanupResult != null) processCleanupResult.setText("Aguardando estabilização de RAM e verificação de PID (3,5 s)…");
 
         workerExecutor.execute(() -> {
-            if (!RamGuardian.hasUsageAccess(this)) {
-                main.post(() -> {
-                    if (!isFinishing() && processScanStatus != null) {
-                        processScanStatus.setText("Uso de Apps foi revogado. Ative a permissão antes de encerrar processos.");
-                    }
-                    if (processCleanupResult != null) processCleanupResult.setText("");
-                });
+            if (runId != cleanupGeneration) return;
+            long navigation = RamGuardian.beginManual(snapshot);
+            if (navigation < 0L) {
+                manualStatus(runId, "A navegação mudou ou há uma limpeza em andamento. Aguarde antes de tentar novamente.");
                 return;
             }
-            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-            if (am == null) {
-                main.post(() -> {
-                    if (!isFinishing() && processScanStatus != null) processScanStatus.setText("ActivityManager indisponível.");
-                });
-                return;
+            try {
+                cleanSelected(targets, labelSummary, runId, navigation);
+            } catch (RuntimeException unavailable) {
+                manualStatus(runId, "Limpeza interrompida. Dados do sistema indisponíveis.");
+            } finally {
+                RamGuardian.endManual(navigation);
             }
-            Set<String> protectedHelpers = collectProtectedHelpers();
-            long keepWarmMs = Math.max(90_000L, RamGuardian.getKeepWarmMinutes(this) * 60_000L);
-            Set<String> protectedRecent = collectRecentlyActivePackages(keepWarmMs);
-            if (protectedRecent == null) {
-                main.post(() -> {
-                    if (!isFinishing() && processScanStatus != null) processScanStatus.setText("Não foi possível consultar Uso de Apps; limpeza cancelada por segurança.");
-                    if (processCleanupResult != null) processCleanupResult.setText("");
-                });
-                return;
-            }
-            String lastProtectedApp = RamGuardian.getLastProtectedUserApp(this);
-            ActivityManager.MemoryInfo before = new ActivityManager.MemoryInfo();
-            long available = -1L;
-            try { am.getMemoryInfo(before); available = before.availMem; }
-            catch (RuntimeException ignored) { }
-            final long lastRamBeforeCleanup = available;
+        });
+    }
 
-            final List<String> requestedPkgs = new ArrayList<>();
-            final List<String> requestFailedPkgs = new ArrayList<>();
-            final List<String> protectedWorkerPkgs = new ArrayList<>();
-            final Map<String, Set<Integer>> pidsBefore = new HashMap<>();
-            long revalidatedPssKb = 0L;
-            for (ProcessCandidate candidate : targets) {
+    private void manualStatus(int runId, String message) {
+        main.post(() -> {
+            if (isFinishing() || runId != cleanupGeneration) return;
+            pendingManual = -1;
+            if (processScanStatus != null) processScanStatus.setText(message);
+            if (processCleanupResult != null) processCleanupResult.setText("");
+        });
+    }
+
+    private void cleanSelected(List<ProcessCandidate> targets, String labelSummary, int runId, long navigation) {
+        if (!RamGuardian.hasUsageAccess(this)) {
+            manualStatus(runId, "Ative Uso de Apps antes de encerrar processos.");
+            return;
+        }
+        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+        if (am == null) {
+            manualStatus(runId, "ActivityManager indisponível.");
+            return;
+        }
+        Set<String> protectedHelpers = collectProtectedHelpers();
+        long keepWarmMs = Math.max(90_000L, RamGuardian.getKeepWarmMinutes(this) * 60_000L);
+        boolean visible = Build.VERSION.SDK_INT <= 28;
+        Set<String> protectedRecent = visible ? collectRecentlyActivePackages(keepWarmMs) : null;
+        List<String> idle = visible ? null : RamGuardian.collectIdleBackgroundPackages(this, keepWarmMs);
+        if (visible ? protectedRecent == null : idle == null) {
+            manualStatus(runId, "Limpeza cancelada. Histórico de uso indisponível.");
+            return;
+        }
+        String lastProtectedApp = RamGuardian.getLastProtectedUserApp(this);
+        ActivityManager.MemoryInfo before = new ActivityManager.MemoryInfo();
+        long available = -1L;
+        try { am.getMemoryInfo(before); available = before.availMem; }
+        catch (RuntimeException ignored) { }
+        final long lastRamBeforeCleanup = available;
+
+        final List<String> requestedPkgs = new ArrayList<>();
+        final List<String> requestFailedPkgs = new ArrayList<>();
+        final List<String> protectedWorkerPkgs = new ArrayList<>();
+        final Map<String, Set<Integer>> pidsBefore = new HashMap<>();
+        long revalidatedPssKb = 0L;
+        for (ProcessCandidate candidate : targets) {
+            if (runId != cleanupGeneration || !RamGuardian.canContinue(navigation)) break;
+            if ((visible ? protectedRecent.contains(candidate.packageName) : !idle.contains(candidate.packageName))
+                    || candidate.packageName.equals(lastProtectedApp)
+                    || isProtectedCriticalPackage(candidate.packageName, protectedHelpers)) continue;
+            if (candidate.activeWorker || (Build.VERSION.SDK_INT > 28
+                    && RamCleanupPolicy.isChannelSyncPackage(candidate.packageName))) {
+                protectedWorkerPkgs.add(candidate.packageName);
+                continue;
+            }
+            try {
+                PackageInfo packageInfo = getPackageManager().getPackageInfo(candidate.packageName, 0);
+                ApplicationInfo appInfo = packageInfo.applicationInfo;
+                if (appInfo == null) continue;
+                if (!RamGuardian.isCleanupEligibleApp(getPackageManager(), packageInfo)) continue;
+
+                long currentPss = 0L;
+                if (Build.VERSION.SDK_INT <= 28) {
+                    Set<Integer> beforeSet = RamGuardian.snapshotBackgroundPids(am, candidate.packageName, candidate.tier);
+                    currentPss = RamGuardian.measureBackgroundPss(am, beforeSet);
+                    if (currentPss <= 0L || beforeSet.isEmpty()) continue;
+                    // Re-check worker state, priority and PID identity after measuring PSS.
+                    if (!RamVerification.unchanged(beforeSet, RamGuardian.snapshotBackgroundPids(
+                            am, candidate.packageName, candidate.tier))) continue;
+                    pidsBefore.put(candidate.packageName, beforeSet);
+                }
                 if (runId != cleanupGeneration || !RamGuardian.canContinue(navigation)) break;
-                if (protectedRecent.contains(candidate.packageName)
-                        || candidate.packageName.equals(lastProtectedApp)
-                        || isProtectedCriticalPackage(candidate.packageName, protectedHelpers)) continue;
-                if (candidate.activeWorker || (Build.VERSION.SDK_INT > 28
-                        && RamCleanupPolicy.isChannelSyncPackage(candidate.packageName))) {
-                    protectedWorkerPkgs.add(candidate.packageName);
-                    continue;
-                }
-                try {
-                    PackageInfo packageInfo = getPackageManager().getPackageInfo(candidate.packageName, 0);
-                    ApplicationInfo appInfo = packageInfo.applicationInfo;
-                    if (appInfo == null) continue;
-                    if (!RamGuardian.isCleanupEligibleApp(getPackageManager(), packageInfo)) continue;
-
-                    long currentPss = 0L;
-                    if (Build.VERSION.SDK_INT <= 28) {
-                        Set<Integer> beforeSet = RamGuardian.snapshotBackgroundPids(am, candidate.packageName, candidate.tier);
-                        currentPss = RamGuardian.measureBackgroundPss(am, beforeSet);
-                        if (currentPss <= 0L || beforeSet.isEmpty()) continue;
-                        // Re-check worker state, priority and PID identity after measuring PSS.
-                        if (!RamVerification.unchanged(beforeSet, RamGuardian.snapshotBackgroundPids(
-                                am, candidate.packageName, candidate.tier))) continue;
-                        pidsBefore.put(candidate.packageName, beforeSet);
-                    }
-                    if (runId != cleanupGeneration || !RamGuardian.canContinue(navigation)) break;
-                    if (candidate.packageName.equals(RamGuardian.getLastProtectedUserApp(this))) continue;
-                    am.killBackgroundProcesses(candidate.packageName);
-                    requestedPkgs.add(candidate.packageName);
-                    revalidatedPssKb += currentPss;
-                } catch (Throwable failure) {
-                    requestFailedPkgs.add(candidate.packageName);
-                    Log.w(ProductIdentity.LOG_TAG, "Solicitação manual de encerramento falhou: " + candidate.packageName, failure);
-                }
+                if (candidate.packageName.equals(RamGuardian.getLastProtectedUserApp(this))) continue;
+                am.killBackgroundProcesses(candidate.packageName);
+                RamGuardian.manualSent(navigation, candidate.packageName);
+                requestedPkgs.add(candidate.packageName);
+                revalidatedPssKb += currentPss;
+            } catch (Throwable failure) {
+                requestFailedPkgs.add(candidate.packageName);
+                Log.w(ProductIdentity.LOG_TAG, "Solicitação manual de encerramento falhou: " + candidate.packageName, failure);
             }
+        }
 
-            final int finalRequested = requestedPkgs.size();
-            final int finalFailed = requestFailedPkgs.size();
-            final int finalProtectedWorkers = protectedWorkerPkgs.size();
-            final long finalPssKb = revalidatedPssKb;
-            main.post(() -> {
-                if (isFinishing() || runId != cleanupGeneration) return;
-                if (finalRequested == 0) {
-                    String status = "Nenhum processo elegível permaneceu em segundo plano na revalidação.";
-                    if (finalProtectedWorkers > 0) status = finalProtectedWorkers + " app(s) protegidos por sincronização ativa; nenhuma solicitação enviada.";
-                    if (finalFailed > 0) status += " Falha(s) ao enviar: " + finalFailed + ".";
-                    if (processScanStatus != null) processScanStatus.setText(status);
-                    if (processCleanupResult != null) processCleanupResult.setText("");
-                    scanBackgroundProcesses();
-                    return;
-                }
-                logEvent("Limpeza solicitada: " + labelSummary + " (" + finalRequested + " pacote(s)"
-                        + (finalPssKb > 0L ? ", PSS " + formatBytes(finalPssKb * 1024L) : "") + ")");
-                if (processScanStatus != null) processScanStatus.setText("Solicitação enviada (" + finalRequested + " app(s)). Medindo PID e RAM em 3,5 s…");
-                main.postDelayed(() -> {
-                    if (isFinishing() || runId != cleanupGeneration || !"DESEMPENHO".equals(currentPage)) return;
-                    workerExecutor.execute(() -> {
-                        final String observation = RamGuardian.verifySent(am, requestedPkgs, pidsBefore);
-                        ActivityManager.MemoryInfo after = new ActivityManager.MemoryInfo();
-                        long afterAvail = -1L;
-                        try { am.getMemoryInfo(after); afterAvail = after.availMem; }
-                        catch (Throwable ignored) { }
-                        final long lastRamAfterCleanup = afterAvail;
-                        main.post(() -> {
-                            if (isFinishing() || runId != cleanupGeneration || !"DESEMPENHO".equals(currentPage)) return;
-                            if (processCleanupResult != null) {
-                                String pidSummary = observation;
-                                if (finalFailed > 0) pidSummary += " · " + finalFailed + " falha(s)";
-                                if (finalProtectedWorkers > 0) pidSummary += " · " + finalProtectedWorkers + " sync(s) protegida(s)";
-                                if (lastRamBeforeCleanup >= 0L && lastRamAfterCleanup >= 0L) {
-                                    long delta = lastRamAfterCleanup - lastRamBeforeCleanup;
-                                    processCleanupResult.setTextColor(delta >= 0L ? OK : WARN);
-                                    processCleanupResult.setText(pidSummary + " · RAM disponível antes "
-                                            + formatBytes(lastRamBeforeCleanup) + " · depois " + formatBytes(lastRamAfterCleanup)
-                                            + " · variação: " + signedBytes(delta));
-                                } else {
-                                    processCleanupResult.setText(pidSummary);
-                                }
+        final int finalRequested = requestedPkgs.size();
+        final int finalFailed = requestFailedPkgs.size();
+        final int finalProtectedWorkers = protectedWorkerPkgs.size();
+        final long finalPssKb = revalidatedPssKb;
+        main.post(() -> {
+            if (isFinishing() || runId != cleanupGeneration) return;
+            if (finalRequested == 0) {
+                pendingManual = -1;
+                String status = "Nenhum processo elegível permaneceu em segundo plano na revalidação.";
+                if (finalProtectedWorkers > 0) status = finalProtectedWorkers + " app(s) protegidos por sincronização ativa; nenhuma solicitação enviada.";
+                if (finalFailed > 0) status += " Falha(s) ao enviar: " + finalFailed + ".";
+                if (!RamGuardian.canContinue(navigation)) status = "Limpeza interrompida por mudança de navegação ou proteção.";
+                if (processCleanupResult != null) processCleanupResult.setText(status);
+                scanBackgroundProcesses();
+                return;
+            }
+            logEvent("Limpeza solicitada: " + labelSummary + " (" + finalRequested + " pacote(s)"
+                    + (finalPssKb > 0L ? ", PSS " + formatBytes(finalPssKb * 1024L) : "") + ")");
+            if (processScanStatus != null) processScanStatus.setText("Solicitação enviada (" + finalRequested + " app(s)). Medindo PID e RAM em 3,5 s…");
+            main.postDelayed(() -> {
+                if (isFinishing() || runId != cleanupGeneration || !"DESEMPENHO".equals(currentPage)) return;
+                workerExecutor.execute(() -> {
+                    final String observation = RamGuardian.verifySent(am, requestedPkgs, pidsBefore, navigation);
+                    ActivityManager.MemoryInfo after = new ActivityManager.MemoryInfo();
+                    long afterAvail = -1L;
+                    try { am.getMemoryInfo(after); afterAvail = after.availMem; }
+                    catch (Throwable ignored) { }
+                    final long lastRamAfterCleanup = afterAvail;
+                    main.post(() -> {
+                        if (isFinishing() || runId != cleanupGeneration || !"DESEMPENHO".equals(currentPage)) return;
+                        pendingManual = -1;
+                        if (processCleanupResult != null) {
+                            String pidSummary = observation;
+                            if (finalFailed > 0) pidSummary += " · " + finalFailed + " falha(s)";
+                            if (finalProtectedWorkers > 0) pidSummary += " · " + finalProtectedWorkers + " sync(s) protegida(s)";
+                            if (lastRamBeforeCleanup >= 0L && lastRamAfterCleanup >= 0L) {
+                                long delta = lastRamAfterCleanup - lastRamBeforeCleanup;
+                                processCleanupResult.setTextColor(delta >= 0L ? OK : WARN);
+                                processCleanupResult.setText(pidSummary + " · RAM disponível antes "
+                                        + formatBytes(lastRamBeforeCleanup) + " · depois " + formatBytes(lastRamAfterCleanup)
+                                        + " · variação: " + signedBytes(delta));
+                            } else {
+                                processCleanupResult.setText(pidSummary);
                             }
-                            scanBackgroundProcesses();
-                        });
+                        }
+                        scanBackgroundProcesses();
                     });
-                }, 3500L);
-            });
+                });
+            }, 3500L);
         });
     }
 
@@ -2979,23 +3077,6 @@ public final class ManagerActivity extends Activity {
         long average = perf.getLong("average_ms", -1L);
         if (samples <= 0 || average < 0L) return "Aguardando medições";
         return String.format(Locale.forLanguageTag("pt-BR"), "%.2f s (%d amostra(s))", average / 1000.0, samples);
-    }
-
-    private String systemRamSummary() {
-        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-        if (am == null) return "Indisponível";
-        try { am.getMemoryInfo(info); } catch (Throwable t) { return "Indisponível"; }
-        return formatBytes(info.availMem) + " disponível / " + formatBytes(info.totalMem);
-    }
-
-    private String calibratedFloorSummary() {
-        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
-        ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-        if (am == null) return "Indisponível";
-        try { am.getMemoryInfo(info); } catch (Throwable t) { return "Indisponível"; }
-        long floor = RamCleanupPolicy.computePressureFloorBytes(info.totalMem, info.threshold);
-        return formatBytes(floor) + " (threshold " + formatBytes(info.threshold) + ")";
     }
 
     private String ownMemorySummary() {

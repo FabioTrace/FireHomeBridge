@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 4.0.4 · código 47 · candidata
+
+- A limpeza manual e a automática compartilham o controle de execução. Uma solicitação manual pode substituir uma avaliação na fila. A navegação invalida o trabalho antigo e impede que uma reabertura seja contabilizada como retorno automático após a mudança detectada.
+- Em **Desempenho**, o painel mostra os motivos das decisões de memória. Até a API 28, uma nova análise compara o PSS dos apps elegíveis com a leitura anterior da sessão. O app não faz varreduras extras para essa comparação.
+- Nas APIs 29 a 33, a seleção de apps ociosos considera atividades e serviços em primeiro plano observados. Uma pausa isolada não comprova que um app ficou ocioso.
+- A tela inicial usa uma leitura de RAM por atualização. A medição do PSS do Bridge é executada em segundo plano enquanto o monitor está aberto.
+- O diagnóstico do HOME separa descartes no leitor dos descartes no Guard e mostra o maior atraso de entrega observado na sessão do leitor. Os filtros e limites do HOME foram preservados.
+
 ## 4.0.3 · código 46 · prévia
 
 [Compilação 25](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.3-build.25) · [Testes e assinatura](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50961489180) · [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50961760340)

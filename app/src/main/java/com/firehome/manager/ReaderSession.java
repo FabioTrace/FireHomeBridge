@@ -5,10 +5,15 @@ final class ReaderSession {
     private static final long MAX_AGE_MS = 3000L;
     private volatile long active;
     private long last;
+    private int repeated, stale, deliveries;
+    private long maxDelivery;
+
     private volatile String status = "Ainda não iniciado";
 
     synchronized long start(long nowNanos) {
         last = Math.max(last + 1, nowNanos);
+        repeated = stale = deliveries = 0;
+        maxDelivery = 0L;
         active = last;
         status = "Iniciando leitor";
         return active;
@@ -29,6 +34,24 @@ final class ReaderSession {
 
     boolean accepts(long token, long readAt, long now) {
         return current(token) && readAt > 0L && now >= readAt && now - readAt <= MAX_AGE_MS;
+    }
+
+    synchronized void dropped(long token, boolean duplicate) {
+        if (!current(token)) return;
+        if (duplicate) repeated++;
+        else stale++;
+    }
+
+    synchronized void delivered(long token, long readAt, long now) {
+        if (!accepts(token, readAt, now)) return;
+        deliveries++;
+        maxDelivery = Math.max(maxDelivery, now - readAt);
+    }
+
+    synchronized String summary() {
+        return "Leitor · repetidos " + repeated + " · fora de prazo " + stale
+                + " · entregas " + deliveries
+                + (deliveries == 0 ? "" : " · maior atraso " + maxDelivery + " ms");
     }
 
     // logcat -T 1 can replay the last line when the reader starts.

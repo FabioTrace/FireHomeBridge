@@ -172,6 +172,7 @@ public final class Guard extends AccessibilityService {
                     log("rejected invalid/stale internal logcat signal");
                     return;
                 }
+                HomeLogcatWatcher.delivered(intent, signalElapsed, now);
                 if (!home.currentReading(signalElapsed)) return;
                 log("received early logcat signal; delivery=" + (now - signalElapsed) + "ms");
                 requestHome("logcat", false);
@@ -355,7 +356,7 @@ public final class Guard extends AccessibilityService {
         if (current == null) return "Guard desconectado";
         String query = current.firstQueryMs < 0L ? "sem consulta"
                 : "primeira " + current.firstQueryMs + " ms · maior " + current.maxQueryMs + " ms";
-        return current.home.signals() + "\n" + current.home.results() + "\n" + current.home.checks()
+        return HomeLogcatWatcher.diagnostics() + "\n" + current.home.signals() + "\n" + current.home.results() + "\n" + current.home.checks()
                 + "\nConsulta de uso · " + query;
     }
 
