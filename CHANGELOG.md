@@ -1,6 +1,8 @@
 # Histórico de versões
 
-## 4.0.4 · código 47 · candidata
+## 4.0.4 · código 47 · prévia
+
+[Compilação 27](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.4-build.27) · [Testes e assinatura](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965695837) · [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965945237)
 
 - A limpeza manual e a automática compartilham o controle de execução. Uma solicitação manual pode substituir uma avaliação na fila. A navegação invalida o trabalho antigo e impede que uma reabertura seja contabilizada como retorno automático após a mudança detectada.
 - Em **Desempenho**, o painel mostra os motivos das decisões de memória. Até a API 28, uma nova análise compara o PSS dos apps elegíveis com a leitura anterior da sessão. O app não faz varreduras extras para essa comparação.
