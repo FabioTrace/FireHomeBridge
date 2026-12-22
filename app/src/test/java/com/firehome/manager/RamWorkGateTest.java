@@ -7,20 +7,51 @@ public final class RamWorkGateTest {
     public static void main(String[] args) {
         RamWorkGate work = new RamWorkGate();
         long manual = work.snapshot();
-        long old = work.reserve();
-        assert work.current(old) && work.reserve() == -1;
+        long old = work.reserve(100);
+        assert work.current(old) && work.reserve(100) == -1;
         work.navigationChanged(true);
         work.invalidate(); // preferences cannot unlock an active HOME transaction
         assert !work.current(old) && !work.current(manual);
-        assert work.reserve() == -1 && work.snapshot() == -1;
+        assert work.reserve(100) == -1 && work.snapshot() == -1;
         work.navigationChanged(false);
-        long fresh = work.reserve();
+        long fresh = work.reserve(100);
         work.release(old);
-        assert work.current(fresh) && work.reserve() == -1;
+        assert work.current(fresh) && work.reserve(100) == -1;
+        assert work.beginAuto(fresh);
+        assert !work.beginAuto(fresh);
+        assert work.beginManual(work.snapshot(), 101) == -1;
         work.release(fresh);
-        assert work.reserve() >= 0;
+        assert work.reserve(100) >= 0;
         work.navigationChanged(false); // user left launcher while a delayed task was queued
-        assert !work.current(fresh) && work.reserve() >= 0;
+        assert !work.current(fresh) && work.reserve(100) >= 0;
+        // Manual action supersedes only queued work, including stale callbacks.
+        long queued = work.snapshot();
+        long selected = work.beginManual(queued, 110);
+        assert selected >= 0 && !work.beginAuto(queued);
+        assert work.reserve(115) == -1;
+        work.release(queued);
+        assert work.beginManual(work.snapshot(), 119) == -1;
+        work.sent(selected, 4120);
+        work.navigationChanged(true);
+        work.navigationChanged(false);
+        assert !work.current(selected);
+        assert work.reserve(4200) == -1; // invalidation does not unlock a running IPC
+        work.release(selected);
+        assert work.reserve(4119) == -1;
+        assert work.beginManual(work.snapshot(), 4119) == -1;
+        long next = work.reserve(4120);
+        assert next >= 0 && work.beginAuto(next);
+        work.sent(next, 8120);
+        work.release(next);
+        assert work.beginManual(work.snapshot(), 8119) == -1;
+        assert work.beginManual(work.snapshot(), 8120) >= 0;
+
+        RamDecisions decisions = new RamDecisions();
+        decisions.record("HOME", RamDecisions.Reason.NORMAL);
+        decisions.record("HOME", RamDecisions.Reason.NORMAL);
+        decisions.record("Sistema", RamDecisions.Reason.RELIEVED);
+        assert decisions.summary().contains("sem pressão 2");
+        assert decisions.summary().contains("pressão cessou 1");
         assert underPressure(false, 220, 220) && !underPressure(false, 221, 220);
         assert underPressure(true, 221, 220);
         assert stillEligible(400, TIER_CACHED, false);

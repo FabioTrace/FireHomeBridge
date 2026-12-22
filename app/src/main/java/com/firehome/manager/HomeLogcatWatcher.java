@@ -58,6 +58,12 @@ final class HomeLogcatWatcher {
         synchronized (SESSION) { stopReaderLocked(); }
     }
 
+    static String diagnostics() { return SESSION.summary(); }
+
+    static void delivered(Intent intent, long readAt, long now) {
+        SESSION.delivered(intent.getLongExtra("reader_session", 0L), readAt, now);
+    }
+
     static String status() { return SESSION.status(); }
 
     static boolean accepts(Intent intent, long readAt, long now) {
@@ -98,10 +104,16 @@ final class HomeLogcatWatcher {
                     long floor = firstLineFloor;
                     firstLineFloor = 0L;
                     if (!HomeLogParser.isAmazonHomeStart(entry) || isSettingsOnlyCaller(app, entry.callerUid)) continue;
-                    if (!ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor)) continue;
+                    if (!ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor)) {
+                        SESSION.dropped(token, false);
+                        continue;
+                    }
                     if (!SESSION.current(token)) break;
                     long now = SystemClock.elapsedRealtime();
-                    if (now - lastSignal < MIN_SIGNAL_INTERVAL_MS) continue;
+                    if (now - lastSignal < MIN_SIGNAL_INTERVAL_MS) {
+                        SESSION.dropped(token, true);
+                        continue;
+                    }
                     lastSignal = now;
                     Intent signal = new Intent(ACTION_HOME_SIGNAL).setPackage(app.getPackageName());
                     signal.putExtra("source", "activity-manager-log");
