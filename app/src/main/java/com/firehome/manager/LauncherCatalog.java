@@ -83,20 +83,23 @@ final class LauncherCatalog {
                 "me.efesser.flauncher",
                 "me.efesser.flauncher.MainActivity",
                 "FLauncher",
-                "etienn01/flauncher",
-                "flauncher",
+                "",
+                "",
                 "Launcher open-source minimalista em categorias",
                 false));
         list.add(new CatalogEntry(
-                "tv.dumbtv.launcher",
-                "tv.dumbtv.launcher.HomeActivity",
+                "tv.dumbtv.home",
+                "tv.dumbtv.home.Home",
                 "DumbTV Launcher",
                 "humblemuzzu/dumbtv",
                 "dumbtv",
-                "Launcher enxuto focado em inicialização direta",
+                "Compartilha o pacote do Guard antigo. Verifique a versão instalada antes de substituir. Use apenas um serviço HOME.",
                 false));
         BUILTIN_ENTRIES = Collections.unmodifiableList(list);
     }
+
+    private static final java.util.regex.Pattern PACKAGE =
+            java.util.regex.Pattern.compile("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+");
 
     private LauncherCatalog() { }
 
@@ -137,7 +140,7 @@ final class LauncherCatalog {
     static boolean isValidLauncherTarget(String selfPkg, String pkg) {
         if (pkg == null) return false;
         String trimmed = pkg.trim();
-        if (trimmed.isEmpty() || !trimmed.contains(".")) return false;
+        if (!PACKAGE.matcher(trimmed).matches()) return false;
         if (selfPkg != null && selfPkg.equals(trimmed)) return false;
         return !isReservedAmazonHomePackage(trimmed);
     }
@@ -167,9 +170,7 @@ final class LauncherCatalog {
     }
 
     static boolean isUninstallAllowed(String selfPkg, String pkg, boolean isSystemApp) {
-        if (isSystemApp || pkg == null || pkg.trim().isEmpty()) return false;
-        if (selfPkg != null && selfPkg.equals(pkg)) return false;
-        if (isReservedAmazonHomePackage(pkg)) return false;
+        if (isSystemApp || !isValidLauncherTarget(selfPkg, pkg) || !pkg.equals(pkg.trim())) return false;
         return !pkg.startsWith("com.amazon.") && !"android".equals(pkg) && !"com.android.settings".equals(pkg);
     }
 

@@ -91,6 +91,14 @@ public final class Guard extends AccessibilityService {
 
     private final BroadcastReceiver packageChangeReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getData() == null) return;
+            String pkg = intent.getData().getSchemeSpecificPart();
+            if (Intent.ACTION_PACKAGE_REMOVED.equals(intent.getAction())
+                    && !intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) {
+                RamGuardian.forgetForegroundApp(context, pkg);
+            }
+            if (!isLauncher(destination(pkg))) return;
+            resetHomeMechanism();
             invalidateTargetCache();
         }
     };
@@ -173,7 +181,8 @@ public final class Guard extends AccessibilityService {
                     return;
                 }
                 HomeLogcatWatcher.delivered(intent, signalElapsed, now);
-                if (!home.currentReading(signalElapsed)) return;
+                long emitted = Math.round(intent.getDoubleExtra("log_epoch", 0.0) * 1000.0);
+                if (!home.currentLog(signalElapsed, emitted, now, System.currentTimeMillis())) return;
                 log("received early logcat signal; delivery=" + (now - signalElapsed) + "ms");
                 requestHome("logcat", false);
             }
@@ -232,6 +241,8 @@ public final class Guard extends AccessibilityService {
     }
 
     private boolean targetFront;
+    private long latestActivityUptime;
+    private long requestedUptime;
     private boolean keyPath;
     private long availabilityCheckedAt;
     private LauncherCatalog.Target resolvedTargetCache;
@@ -430,7 +441,24 @@ public final class Guard extends AccessibilityService {
     }
 
     @Override public boolean onKeyEvent(KeyEvent event) {
-        if (!masterEnabled() || event == null || event.getKeyCode() != KeyEvent.KEYCODE_HOME || paused) return false;
+        if (event == null || paused) return false;
+        int code = event.getKeyCode();
+        if (code != KeyEvent.KEYCODE_HOME) {
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
+                    && ((code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_CENTER)
+                    || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_BACK)
+                    && event.getEventTime() >= requestedUptime
+                    && home.navigating(SystemClock.elapsedRealtime(), System.currentTimeMillis())) {
+                // Yield to the remote without consuming the key or losing a known launcher.
+                latestActivityUptime = Math.max(latestActivityUptime, event.getEventTime());
+                boolean wasVisible = targetFront;
+                if (!wasVisible) lastOutcome = Outcome.OTHER;
+                endNavigation();
+                targetFront = wasVisible;
+            }
+            return false;
+        }
+        if (!masterEnabled()) return false;
         if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
             if (!targetAvailable()) {
                 home.noTarget();
@@ -493,7 +521,23 @@ public final class Guard extends AccessibilityService {
         String pkg = pkgValue.toString();
         String cls = clsValue == null ? null : clsValue.toString();
 
+        // Discard events queued before a newer activity or remote selection. Event
+        // timestamps use uptime, unlike the reader and the usage history.
+        long eventAt = event.getEventTime();
+        if (eventAt > 0L && eventAt < latestActivityUptime) return;
+        if (!HomeLaunchPolicy.isTransientWindowClass(cls)
+                && !"android".equals(pkg) && !"com.android.systemui".equals(pkg)) {
+            latestActivityUptime = Math.max(latestActivityUptime, eventAt);
+        }
         HomeEvidence.Destination observed = destination(pkg);
+        if (observed == HomeEvidence.Destination.FALLBACK && !HomeLaunchPolicy.isTransientWindowClass(cls)) {
+            LauncherCatalog.Target actual = resolveTarget();
+            if (actual != null && !pkg.equals(actual.packageName)) {
+                // Opening the backup manually is a user choice. HOME still targets the primary.
+                leaveHome(null);
+                return;
+            }
+        }
         if (isLauncher(observed)) {
             if (HomeLaunchPolicy.isTransientWindowClass(cls)) {
                 log("ignored launcher helper window " + cls + " during HOME");
@@ -514,7 +558,7 @@ public final class Guard extends AccessibilityService {
 
         boolean own = getPackageName().equals(pkg);
         if (own && (cls == null || !cls.contains("ManagerActivity"))) return;
-        onUserWindow(pkg, cls);
+        onUserWindow(pkg, cls, eventAt);
     }
 
     private void requestHome(String source, boolean availabilityChecked) {
@@ -526,9 +570,7 @@ public final class Guard extends AccessibilityService {
         long now = SystemClock.elapsedRealtime();
         HomeRequestGate.SignalKind kind = "settle".equals(source) ? HomeRequestGate.SignalKind.RECOVERY
                 : "window".equals(source) ? HomeRequestGate.SignalKind.WINDOW : HomeRequestGate.SignalKind.EARLY;
-        boolean quiet = targetFront && !home.pending() && ("close-system-dialogs".equals(source)
-                || ("key".equals(source) && retriesEnabled));
-        if (!home.start(now, System.currentTimeMillis(), kind, quiet)) return;
+        if (!home.request(now, System.currentTimeMillis(), kind, targetFront, "key".equals(source))) return;
 
         // No state, timers or callbacks of the previous transaction change before acceptance.
         RamGuardian.navigationChanged(true);
@@ -536,8 +578,9 @@ public final class Guard extends AccessibilityService {
         handler.removeCallbacks(retry);
         handler.removeCallbacks(keyVerify);
         handler.removeCallbacks(expire);
-        if (quiet) {
-            launchQuiet();
+        requestedUptime = SystemClock.uptimeMillis();
+        if (!home.pending()) {
+            handler.postDelayed(settleCheck, SETTLE_CHECK_MS);
             return;
         }
         targetFront = false;
@@ -550,15 +593,15 @@ public final class Guard extends AccessibilityService {
         pump(now);
     }
 
-    private void launchQuiet() {
-        LauncherCatalog.Target target = resolveTarget();
-        if (target == null) {
-            interruptHome();
-            return;
-        }
-        boolean launched = Build.VERSION.SDK_INT >= 29 ? tryDirectLaunch(target) : scheduleAlarmLaunch(target);
-        log("quiet refresh; target=" + target.packageName + " accepted=" + launched);
-        handler.postDelayed(settleCheck, SETTLE_CHECK_MS);
+    // Consult only the interval since this request and only before a repeat.
+    // A missing window callback must not cause another onNewIntent on a visible app.
+    private boolean stopRetryForForeground() {
+        String[] top = topForeground(3000L, home.sinceWall());
+        HomeTransaction.Top state = observeTop(top);
+        if (state == HomeTransaction.Top.UNKNOWN || state == HomeTransaction.Top.AMAZON_HOME) return false;
+        if (state == HomeTransaction.Top.LAUNCHER) onTargetLauncherVisible("retry-verify", destination(top[0]));
+        else leaveHome(top[0]);
+        return true;
     }
 
     private void pump(long now) {
@@ -566,6 +609,14 @@ public final class Guard extends AccessibilityService {
         if (home.overdue(SystemClock.elapsedRealtime())) {
             expireRequest();
             return;
+        }
+        if (launchPolicy.getAttempts() > 0 && launchPolicy.delay(now) == 0L) {
+            if (stopRetryForForeground()) return;
+            now = SystemClock.elapsedRealtime();
+            if (home.overdue(now)) {
+                expireRequest();
+                return;
+            }
         }
         if (!launchPolicy.take(now)) {
             scheduleRetry(now);
@@ -624,8 +675,8 @@ public final class Guard extends AccessibilityService {
         }
         log("system home still in front after key; falling back to retries");
         keyPath = false;
-        long now = SystemClock.elapsedRealtime();
-        pump(now);
+        // The check just confirmed Amazon. Schedule using the existing backoff.
+        scheduleRetry(SystemClock.elapsedRealtime());
     }
 
     private void retryHome() {
@@ -749,6 +800,7 @@ public final class Guard extends AccessibilityService {
 
     private void onTargetLauncherVisible(String source, HomeEvidence.Destination observed) {
         if (home.overdue(SystemClock.elapsedRealtime())) expireRequest();
+        boolean wasFront = targetFront;
         boolean hadRequest = home.arrived(System.currentTimeMillis());
         targetFront = true;
         if (hadRequest) {
@@ -760,15 +812,15 @@ public final class Guard extends AccessibilityService {
             handler.postDelayed(settleCheck, SETTLE_CHECK_MS);
         } else if (home.checking()) {
             cancelAlarm();
-        } else {
+        } else if (!wasFront) {
             RamGuardian.scheduleAfterHome(this);
         }
         log("Target launcher visible via " + source);
     }
 
-    private void onUserWindow(String pkg, String cls) {
-        if (home.ignoreWindow(SystemClock.elapsedRealtime(),
-                HomeLaunchPolicy.isTransientWindowClass(cls), false)) return;
+    private void onUserWindow(String pkg, String cls, long eventAt) {
+        if (HomeLaunchPolicy.isTransientWindowClass(cls)) return;
+        if (eventAt <= requestedUptime && home.ignoreWindow(SystemClock.elapsedRealtime(), false, false)) return;
         leaveHome(pkg);
     }
 
@@ -781,7 +833,7 @@ public final class Guard extends AccessibilityService {
     private void leaveHome(String pkg) {
         boolean changed = targetFront || home.busy();
         if (home.pending()) lastOutcome = Outcome.OTHER;
-        home.leave(SystemClock.elapsedRealtime());
+        home.leave(SystemClock.elapsedRealtime(), System.currentTimeMillis());
         if (changed) endNavigation();
         if (pkg != null && !getPackageName().equals(pkg)) RamGuardian.recordForegroundApp(this, pkg);
     }
@@ -814,8 +866,7 @@ public final class Guard extends AccessibilityService {
         log("HOME request expired without confirmation");
     }
 
-    private HomeTransaction.Top observeTop() {
-        String[] top = topForeground(3000L, home.sinceWall());
+    private HomeTransaction.Top observeTop(String[] top) {
         if (top == null || HomeLaunchPolicy.isTransientWindowClass(top[1])
                 || "com.android.systemui".equals(top[0]) || "android".equals(top[0])) {
             return HomeTransaction.Top.UNKNOWN;
@@ -831,7 +882,8 @@ public final class Guard extends AccessibilityService {
             interruptHome();
             return;
         }
-        HomeTransaction.Top top = observeTop();
+        String[] observed = topForeground(3000L, home.sinceWall());
+        HomeTransaction.Top top = observeTop(observed);
         switch (home.check(top, SystemClock.elapsedRealtime())) {
             case AGAIN:
                 handler.postDelayed(settleCheck, SETTLE_RECHECK_MS);
@@ -846,6 +898,7 @@ public final class Guard extends AccessibilityService {
                 if (targetFront && home.confirmed()) RamGuardian.scheduleAfterHome(this);
                 break;
             case LEAVE:
+                if (observed != null) RamGuardian.recordForegroundApp(this, observed[0]);
                 endNavigation();
                 break;
             case IGNORE:

@@ -13,7 +13,14 @@ public final class LauncherCatalogTest {
         assertTrue(builtin.size() >= 4, "Built-in catalog must include Projectivy, Wolf, FLauncher and DumbTV");
         assertTrue(LauncherCatalog.findBuiltIn("com.spocky.projengmenu") != null, "Projectivy must exist in catalog");
         assertTrue(LauncherCatalog.findBuiltIn("com.wolf.firelauncher") != null, "Wolf Launcher must exist in catalog");
-        assertTrue(LauncherCatalog.findBuiltIn("tv.dumbtv.launcher") != null, "DumbTV must exist in catalog");
+        LauncherCatalog.CatalogEntry dumb = LauncherCatalog.findBuiltIn("tv.dumbtv.home");
+        assertTrue(dumb != null && "tv.dumbtv.home.Home".equals(dumb.defaultActivity)
+                && LauncherCatalog.matchesReleaseAsset("dumbtv-home.apk", dumb.assetKeyword), "DumbTV metadata");
+        assertFalse(LauncherCatalog.findBuiltIn("me.efesser.flauncher").hasOfficialUpdateFeed(), "No invalid feed");
+        assertFalse(LauncherCatalog.isUninstallAllowed("self.app", " pkg.name", false), "Whitespace");
+        assertFalse(LauncherCatalog.isValidLauncherTarget("self.app", "other.app/path"), "Not a package");
+        assertFalse(LauncherCatalog.isValidLauncherTarget("self.app", "other..app"), "Empty package part");
+        assertFalse(LauncherCatalog.isUninstallAllowed("self.app", "other.app", true), "System app");
 
         assertTrue("com.wolf.firelauncher.screens.LauncherActivity".equals(
                 LauncherCatalog.normalizeActivityClass("com.wolf.firelauncher", ".screens.LauncherActivity")),

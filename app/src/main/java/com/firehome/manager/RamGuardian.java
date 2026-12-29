@@ -47,7 +47,7 @@ import java.util.concurrent.ThreadFactory;
  * Lightweight, event-driven background RAM guardian shared by Guard (API 28+),
  * Keeper (API 25-27) and ManagerActivity.
  *
- * Strictly protects active & fallback launchers, the 1 last foreground user app, active TV
+ * Strictly protects active & fallback launchers, the last three distinct user apps, active TV
  * channel sync workers, system/Amazon packages, VPNs, IMEs, Accessibility helpers, and
  * lightweight caches while distinguishing real PID rebounds from system-immune services.
  */
@@ -91,8 +91,9 @@ final class RamGuardian {
     private static final Map<String, Integer> AUTO_RESTART_STRIKES = new HashMap<>();
     private static final Map<String, Long> RECENT_KILL_TIMESTAMPS = new HashMap<>();
 
-    private static volatile String currentForegroundPkg;
-    private static volatile String lastUserAppPkg;
+    private static final String SECOND_APP = "second_protected_user_app";
+    private static final String THIRD_APP = "third_protected_user_app";
+    private static volatile RecentApps recentApps;
     private static volatile long lastAutoRunElapsedMs;
     private static volatile long lastEvaluateElapsedMs;
     private static final RamDecisions DECISIONS = new RamDecisions();
@@ -357,60 +358,80 @@ final class RamGuardian {
                 }
             }
         } catch (Throwable ignored) { }
-        if (activeVpn && lastUserAppPkg != null) {
+        if (activeVpn) {
             // Keep VPN-related helper metadata fresh in logs without adding churn.
             Log.d(ProductIdentity.LOG_TAG, "ramGuardian: VPN transport active; helpers=" + protectedSet.size());
         }
         protectedSet.addAll(getUserProtected(context));
+        protectedSet.addAll(recent(context).packages);
         return protectedSet;
     }
 
-    static void recordForegroundApp(Context context, String pkg) {
-        if (context == null || pkg == null || pkg.isEmpty()) return;
-        if (pkg.equals(currentForegroundPkg)) return;
-        currentForegroundPkg = pkg;
-        LauncherCatalog.Target activeTarget = LauncherController.getActiveTarget(context);
-        LauncherCatalog.Target fallbackTarget = LauncherController.getFallbackTarget(context);
-        if (PROJECTIVY.equals(pkg)
-                || (activeTarget != null && pkg.equals(activeTarget.packageName))
-                || (fallbackTarget != null && pkg.equals(fallbackTarget.packageName))
-                || context.getPackageName().equals(pkg)
-                || "com.android.systemui".equals(pkg)
-                || "android".equals(pkg)
-                || isAmazonProtected(pkg)) {
-            return;
+    private static RecentApps recent(Context context) {
+        RecentApps snapshot = recentApps;
+        if (snapshot != null) return snapshot;
+        if (context == null) return new RecentApps();
+        synchronized (RecentApps.class) {
+            if (recentApps == null) {
+                SharedPreferences prefs = context.getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE);
+                recentApps = new RecentApps(prefs.getString(KEY_LAST_USER_APP, null),
+                        prefs.getString(SECOND_APP, null), prefs.getString(THIRD_APP, null));
+            }
+            return recentApps;
         }
-        lastUserAppPkg = pkg;
-        WORK.invalidate();
-        context.getApplicationContext()
-                .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
-                .edit().putString(KEY_LAST_USER_APP, pkg).apply();
     }
 
-    private static boolean isLastProtectedUserApp(String pkg, String persistedLast) {
-        return pkg != null && (pkg.equals(persistedLast) || pkg.equals(lastUserAppPkg));
+    private static void updateRecent(Context context, String pkg, boolean opening) {
+        synchronized (RecentApps.class) {
+            RecentApps old = recent(context);
+            RecentApps next = opening ? old.opened(pkg) : old.removed(pkg);
+            if (next == old) return;
+            recentApps = next;
+            WORK.invalidate();
+            context.getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE).edit()
+                    .putString(KEY_LAST_USER_APP, next.slot(0)).putString(SECOND_APP, next.slot(1))
+                    .putString(THIRD_APP, next.slot(2)).apply();
+        }
+    }
+
+    static void forgetForegroundApp(Context context, String pkg) {
+        if (context != null && pkg != null) updateRecent(context, pkg, false);
+    }
+
+    static void recordForegroundApp(Context context, String pkg) {
+        if (context == null || pkg == null || pkg.equals(recent(context).slot(0))
+                || RamCleanupPolicy.isProtectedCriticalName(context.getPackageName(), pkg, null)
+                || isAmazonProtected(pkg) || pkg.endsWith(".packageinstaller")
+                || pkg.endsWith(".permissioncontroller") || pkg.endsWith(".documentsui")) return;
+        LauncherCatalog.Target active = LauncherController.getActiveTarget(context);
+        LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(context);
+        if ((active != null && pkg.equals(active.packageName))
+                || (fallback != null && pkg.equals(fallback.packageName))) return;
+        updateRecent(context, pkg, true);
+    }
+
+    static boolean protectedRecent(Context context, String pkg) {
+        return recent(context).protects(pkg);
     }
 
     static String getLastProtectedUserApp(Context context) {
-        String pkg = lastUserAppPkg;
-        if (pkg == null && context != null) {
-            pkg = context.getApplicationContext()
-                    .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
-                    .getString(KEY_LAST_USER_APP, null);
-        }
-        return pkg;
+        return recent(context).slot(0);
     }
 
-    static String getLastProtectedUserAppDisplay(Context context) {
-        String pkg = getLastProtectedUserApp(context);
-        if (pkg == null || pkg.isEmpty() || context == null) return "Nenhum app recente registrado";
-        try {
-            ApplicationInfo info = context.getPackageManager().getApplicationInfo(pkg, 0);
-            String label = String.valueOf(context.getPackageManager().getApplicationLabel(info));
-            return label + " (" + pkg + ")";
-        } catch (Throwable ignored) {
-            return pkg;
+    static String recentDisplay(Context context) {
+        List<String> packages = recent(context).packages;
+        if (packages.isEmpty()) return "Nenhum app recente registrado";
+        StringBuilder text = new StringBuilder();
+        for (String pkg : packages) {
+            if (text.length() != 0) text.append(" · ");
+            String label = pkg;
+            try {
+                PackageManager pm = context.getPackageManager();
+                label = pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString();
+            } catch (Exception ignored) { }
+            text.append(label);
         }
+        return text.toString();
     }
 
     static String getLastAutoActionSummary(Context context) {
@@ -575,7 +596,7 @@ final class RamGuardian {
                     recent.add(pkg);
                 }
             }
-            if (lastUserAppPkg != null) recent.add(lastUserAppPkg);
+            recent.addAll(recent(app).packages);
             return recent;
         } catch (Throwable ignored) {
             return null;
@@ -650,7 +671,7 @@ final class RamGuardian {
                     chosen = pkg;
                 }
                 if (chosen == null || ambiguous || blockedActivePkgs.contains(chosen)) continue;
-                if (isLastProtectedUserApp(chosen, protectedLastApp)
+                if (chosen.equals(protectedLastApp)
                         || recentUsage.contains(chosen)
                         || isProtectedCriticalPackage(app, chosen, protectedHelpers)
                         || isAmazonProtected(chosen)
@@ -741,7 +762,7 @@ final class RamGuardian {
             if (idle.isEmpty()) return Reason.NO_TARGET;
             for (int i = 0; i < idle.size(); i++) {
                 String pkg = idle.get(i);
-                if (isLastProtectedUserApp(pkg, protectedLastApp)
+                if (pkg.equals(protectedLastApp)
                         || isProtectedCriticalPackage(app, pkg, protectedHelpers)
                         || isAmazonProtected(pkg)
                         || isAutoRestarted(pkg)
@@ -781,7 +802,7 @@ final class RamGuardian {
             BgTarget item = targets.get(i);
             String pkg = item.packageName;
             if (!WORK.current(ticket) || !isAutoEnabled(app)) break;
-            if (isLastProtectedUserApp(pkg, protectedLastApp)) continue;
+            if (pkg.equals(protectedLastApp)) continue;
             if (Build.VERSION.SDK_INT <= 28) {
                 Set<Integer> currentPids = snapshotBackgroundPids(am, pkg, item.tier);
                 if (!RamVerification.unchanged(item.pids, currentPids)) continue;
@@ -789,6 +810,7 @@ final class RamGuardian {
             } else if (RamCleanupPolicy.isChannelSyncPackage(pkg)) {
                 continue;
             }
+            if (protectedRecent(app, pkg)) continue;
             if (!WORK.current(ticket)) break;
             attempted.add(pkg);
             try {

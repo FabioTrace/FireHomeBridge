@@ -27,7 +27,7 @@ def identity():
     source = (JAVA / PACKAGE.replace('.', '/') / 'ProductIdentity.java').read_text(encoding='utf8')
     version, = re.findall(r'\bString VERSION = "(\d+\.\d+\.\d+)";', source)
     code, = re.findall(r'\bint VERSION_CODE = (\d+);', source)
-    require(int(code) > 46, 'versionCode must advance beyond 4.0.3')
+    require(int(code) > 47, 'versionCode must advance beyond 4.0.4')
     return version, code
 
 
@@ -74,7 +74,8 @@ def check_manifest():
     require(components['.Guard'].get(ANDROID+'permission') == 'android.permission.BIND_ACCESSIBILITY_SERVICE',
             'Unexpected Guard permission')
     perms = {n.get(ANDROID+'name') for n in manifest.findall('uses-permission')}
-    for perm in ('READ_LOGS', 'WRITE_SECURE_SETTINGS', 'KILL_BACKGROUND_PROCESSES'):
+    for perm in ('READ_LOGS', 'WRITE_SECURE_SETTINGS', 'KILL_BACKGROUND_PROCESSES',
+                 'REQUEST_INSTALL_PACKAGES', 'REQUEST_DELETE_PACKAGES'):
         require('android.permission.' + perm in perms, f'Missing permission: {perm}')
     require('android.permission.SYSTEM_ALERT_WINDOW' not in perms, 'Unexpected overlay permission')
     require(any(p.get(ANDROID+'name') == PACKAGE+'.permission.INTERNAL' and

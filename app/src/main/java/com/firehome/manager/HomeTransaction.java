@@ -17,6 +17,8 @@ final class HomeTransaction {
     private long acceptedAt;
     private long choiceAt = -1L;
     private long sinceWall;
+    private int coalesced, passive, navigationStops;
+    private long choiceWall = -1L;
     private int late, invalid, expired, replaced, left, interrupted, unavailable;
     private int completed, unknown, cancelled, recoveries, recovered, limited;
     private boolean recovery;
@@ -35,14 +37,57 @@ final class HomeTransaction {
         return false;
     }
 
+    // A buffered log can be read AFTER an app was selected. Only compare wall clocks
+    // while the time since the selection is consistent with the monotonic clock.
+    boolean currentLog(long readAt, long emitted, long now, long wall) {
+        if (!currentReading(readAt)) return false;
+        if (pending && emitted > 0 && emitted <= sinceWall
+                && Math.abs((wall - sinceWall) - (now - acceptedAt)) < 1000L) {
+            coalesced++;
+            return false;
+        }
+        if (choiceWall > 0 && emitted > 0 && emitted <= choiceWall
+                && Math.abs((wall - choiceWall) - (now - choiceAt)) < 1000L) {
+            late++;
+            return false;
+        }
+        return true;
+    }
+
     void invalidSignal() { invalid++; }
     void noTarget() { unavailable++; }
+
+    // Secondary signals must not restart the first retry budget. A physical DOWN
+    // retains the independent 75 ms debounce. A visible target needs no new intent.
+    boolean request(long now, long wall, SignalKind kind, boolean visible, boolean physical) {
+        if (kind != SignalKind.RECOVERY) {
+            if (pending && !physical && now - acceptedAt < USER_GRACE_MS) {
+                coalesced++;
+                return false;
+            }
+            if (visible && kind == SignalKind.EARLY) {
+                if (checking() || physical) {
+                    coalesced++;
+                    return false;
+                }
+                // Passive observation must not mask a subsequent real Amazon window
+                // on devices without usage access, or restart an existing verification.
+                passive++;
+                return begin(now, wall, kind, true);
+            }
+        }
+        return start(now, wall, kind, false);
+    }
 
     boolean start(long now, long wall, SignalKind kind, boolean quiet) {
         if (!gate.allow(now, pending, kind)) {
             if (kind == SignalKind.RECOVERY) limited++;
             return false;
         }
+        return begin(now, wall, kind, quiet);
+    }
+
+    private boolean begin(long now, long wall, SignalKind kind, boolean quiet) {
         if (pending) replaced++;
         if (checking()) cancelled++;
         confirmed = false;
@@ -93,10 +138,20 @@ final class HomeTransaction {
         return Check.COMPLETE;
     }
 
-    void leave(long now) {
+    void leave(long now) { leave(now, -1L); }
+
+    void leave(long now, long wall) {
         choiceAt = now;
+        choiceWall = wall;
         if (pending) left++;
         stop();
+    }
+
+    boolean navigating(long now, long wall) {
+        if (!busy()) return false;
+        navigationStops++;
+        leave(now, wall);
+        return true;
     }
 
     void expire() {
@@ -119,11 +174,13 @@ final class HomeTransaction {
     void reset() {
         interrupt();
         gate.reset();
+        choiceAt = choiceWall = -1L;
     }
 
     String signals() {
         return gate.summary() + " · atrasados " + late + " · inválidos " + invalid
-                + " · sem destino " + unavailable;
+                + " · sem destino " + unavailable + " · agrupados " + coalesced
+                + " · apenas observação " + passive + " · navegação " + navigationStops;
     }
 
     String results() {

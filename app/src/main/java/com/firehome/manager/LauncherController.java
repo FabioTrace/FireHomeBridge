@@ -77,8 +77,12 @@ final class LauncherController {
         String resolvedAct = LauncherCatalog.normalizeActivityClass(pkg, activityClass);
         if (resolvedAct.isEmpty()) resolvedAct = resolveMainActivity(context, pkg);
         String finalLabel = (label == null || label.trim().isEmpty()) ? resolveAppLabel(context, pkg) : label.trim();
-        prefs(context).edit()
-                .putString(KEY_TARGET_PKG, pkg.trim())
+        SharedPreferences.Editor edit = prefs(context).edit();
+        LauncherCatalog.Target fallback = getFallbackTarget(context);
+        if (fallback != null && pkg.trim().equals(fallback.packageName)) {
+            edit.remove(KEY_FALLBACK_PKG).remove(KEY_FALLBACK_CLS).remove(KEY_FALLBACK_LABEL);
+        }
+        edit.putString(KEY_TARGET_PKG, pkg.trim())
                 .putString(KEY_TARGET_CLS, resolvedAct)
                 .putString(KEY_TARGET_LABEL, finalLabel)
                 .commit();
@@ -92,6 +96,7 @@ final class LauncherController {
                 || !LauncherCatalog.isValidLauncherTarget(context.getPackageName(), pkg)) {
             return null;
         }
+        if (pkg.trim().equals(getActiveTarget(context).packageName)) return null;
         String cls = p.getString(KEY_FALLBACK_CLS, "");
         String label = p.getString(KEY_FALLBACK_LABEL, pkg);
         return new LauncherCatalog.Target(pkg.trim(), LauncherCatalog.normalizeActivityClass(pkg, cls), label);
@@ -99,6 +104,7 @@ final class LauncherController {
 
     static void setFallbackTarget(Context context, String pkg, String activityClass, String label) {
         if (context == null) return;
+        if (pkg != null && pkg.trim().equals(getActiveTarget(context).packageName)) return;
         SharedPreferences.Editor ed = prefs(context).edit();
         if (pkg == null || pkg.trim().isEmpty()
                 || !LauncherCatalog.isValidLauncherTarget(context.getPackageName(), pkg)) {
@@ -229,17 +235,16 @@ final class LauncherController {
             boolean installed = false;
             boolean systemApp = false;
             String versionLabel = "Não instalado";
-            String resolvedAct = entry.defaultActivity;
+            String resolvedAct = "";
             try {
                 PackageInfo info = pm.getPackageInfo(entry.packageName, 0);
                 if (info != null) {
                     installed = true;
-                    systemApp = info.applicationInfo != null
-                            && (info.applicationInfo.flags & ApplicationInfo.FLAG_SYSTEM) != 0;
+                    systemApp = isSystemPackage(info);
                     String vName = info.versionName == null ? "—" : info.versionName;
                     versionLabel = vName + " (" + info.versionCode + ")";
-                    String detected = resolveMainActivity(context, entry.packageName);
-                    if (!detected.isEmpty()) resolvedAct = detected;
+                    resolvedAct = availableActivity(context, new LauncherCatalog.Target(
+                            entry.packageName, entry.defaultActivity, entry.label));
                 }
             } catch (Throwable ignored) { }
             result.add(new InstalledInfo(entry, installed, systemApp, versionLabel, resolvedAct));
@@ -247,41 +252,43 @@ final class LauncherController {
         return result;
     }
 
-    static Set<String> collectInstalledLaunchablePackages(Context context, LauncherCatalog.Target a, LauncherCatalog.Target b) {
-        Set<String> available = new HashSet<>();
-        if (context == null) return available;
-        checkAndAdd(context, a, available);
-        checkAndAdd(context, b, available);
-        return available;
+    static boolean isSystemPackage(PackageInfo info) {
+        return info == null || info.applicationInfo == null || (info.applicationInfo.flags
+                & (ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0;
     }
 
-    private static void checkAndAdd(Context context, LauncherCatalog.Target target, Set<String> out) {
-        if (target == null || target.packageName == null || target.packageName.isEmpty()) return;
-        Intent intent = buildLaunchIntent(context, target);
-        try {
-            if (context.getPackageManager().resolveActivity(intent, 0) != null) {
-                out.add(target.packageName);
-                return;
-            }
-            // Also retry package-level launch resolution in case custom activity changed on launcher update.
-            String freshAct = resolveMainActivity(context, target.packageName);
-            if (!freshAct.isEmpty()) out.add(target.packageName);
-        } catch (Throwable ignored) { }
+    static String availableActivity(Context context, LauncherCatalog.Target target) {
+        if (target == null) return "";
+        String pkg = target.packageName;
+        String detected = resolveMainActivity(context, pkg);
+        String configured = LauncherCatalog.normalizeActivityClass(pkg, target.activityClass);
+        for (String cls : new String[]{detected, configured}) {
+            if (cls.isEmpty()) continue;
+            try {
+                android.content.pm.ActivityInfo info = context.getPackageManager().getActivityInfo(
+                        new android.content.ComponentName(pkg, cls), 0);
+                if (info.exported && info.enabled && info.applicationInfo.enabled
+                        && (info.permission == null || context.checkSelfPermission(info.permission)
+                        == PackageManager.PERMISSION_GRANTED)) return cls;
+            } catch (PackageManager.NameNotFoundException | SecurityException ignored) { }
+        }
+        return "";
     }
 
-    /** Resolves active launcher or promotes configured fallback seamlessly when active fails/uninstalled. */
     static LauncherCatalog.Target resolveActiveOrFallback(Context context) {
+        if (context == null) return null;
         LauncherCatalog.Target primary = getActiveTarget(context);
         LauncherCatalog.Target fallback = getFallbackTarget(context);
-        Set<String> available = collectInstalledLaunchablePackages(context, primary, fallback);
-        LauncherCatalog.Target chosen = LauncherCatalog.resolveTargetWithFallback(
-                primary, fallback, available, context != null ? context.getPackageName() : null);
-        if (chosen == null) return null;
-        String freshAct = resolveMainActivity(context, chosen.packageName);
-        if (!freshAct.isEmpty() && !freshAct.equals(chosen.activityClass)) {
-            return new LauncherCatalog.Target(chosen.packageName, freshAct, chosen.label);
+        Set<String> available = new HashSet<>();
+        String activity = availableActivity(context, primary);
+        if (!activity.isEmpty()) available.add(primary.packageName);
+        else if (fallback != null) {
+            activity = availableActivity(context, fallback);
+            if (!activity.isEmpty()) available.add(fallback.packageName);
         }
-        return chosen;
+        LauncherCatalog.Target chosen = LauncherCatalog.resolveTargetWithFallback(
+                primary, fallback, available, context.getPackageName());
+        return chosen == null ? null : new LauncherCatalog.Target(chosen.packageName, activity, chosen.label);
     }
 
     static Intent buildLaunchIntent(Context context, LauncherCatalog.Target target) {
@@ -334,7 +341,7 @@ final class LauncherController {
     }
 
     static Intent buildUninstallIntent(String pkg) {
-        return new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + pkg))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+        return new Intent(Intent.ACTION_UNINSTALL_PACKAGE, Uri.fromParts("package", pkg, null))
+                .putExtra(Intent.EXTRA_RETURN_RESULT, true);
     }
 }
