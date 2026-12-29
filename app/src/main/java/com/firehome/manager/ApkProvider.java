@@ -5,7 +5,6 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
-import android.os.Environment;
 import android.os.ParcelFileDescriptor;
 import android.provider.OpenableColumns;
 import java.io.File;
@@ -35,13 +34,15 @@ public final class ApkProvider extends ContentProvider {
     private File apkFile(Uri uri) {
         String last = uri == null ? null : uri.getLastPathSegment();
         if (!LauncherCatalog.isSafeApkFilename(last)) throw new IllegalArgumentException("Invalid APK URI");
-        File dir = getContext().getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-        if (dir == null) throw new IllegalStateException("Downloads directory unavailable");
+        File dir = InstallerCache.directory(getContext());
+        if (!last.equals(InstallerCache.currentFile(getContext())) || uri.getPathSegments().size() != 1) {
+            throw new IllegalArgumentException("Unknown APK");
+        }
         try {
             File target = new File(dir, last).getCanonicalFile();
             File root = dir.getCanonicalFile();
             if (!target.getPath().startsWith(root.getPath() + File.separator)) {
-                throw new SecurityException("Blocked path outside Downloads");
+                throw new SecurityException("Blocked path outside installer cache");
             }
             return target;
         } catch (java.io.IOException e) {

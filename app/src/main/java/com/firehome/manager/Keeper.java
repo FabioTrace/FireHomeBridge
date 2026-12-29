@@ -30,7 +30,8 @@ public final class Keeper extends Service {
     private Handler worker;
     private UsageStatsManager usage;
     private long lastLaunch;
-    private String topClass;
+    private long lastHandled = -1L;
+    private PendingIntent scheduled;
     private static volatile boolean paused;
 
     static boolean isMasterEnabled(Context context) {
@@ -170,26 +171,33 @@ public final class Keeper extends Service {
         UsageEvents events = usage.queryEvents(now - 5000L, now);
         if (events == null) return;
         UsageEvents.Event event = new UsageEvents.Event();
-        String top = null;
-        String cls = null;
+        HomeEvidence evidence = new HomeEvidence(now - 5000L);
         while (events.hasNextEvent()) {
-            events.getNextEvent(event);
-            if (event.getEventType() == UsageEvents.Event.MOVE_TO_FOREGROUND) {
-                top = event.getPackageName();
-                cls = event.getClassName();
+            if (!events.getNextEvent(event)) return;
+            int type = event.getEventType();
+            if (type == UsageEvents.Event.MOVE_TO_FOREGROUND || type == UsageEvents.Event.MOVE_TO_BACKGROUND) {
+                evidence.record(event.getTimeStamp(), event.getPackageName(), event.getClassName(),
+                        type == UsageEvents.Event.MOVE_TO_FOREGROUND);
             }
         }
-        topClass = cls;
-        boolean amazonPackage = AMAZON.equals(top) || FIRE_HOME_STARTER.equals(top);
-        if (!amazonPackage) {
+        String[] observed = evidence.top();
+        if (observed == null || evidence.foregroundTime() == lastHandled) return;
+        String top = observed[0];
+        if ((AMAZON.equals(top) || FIRE_HOME_STARTER.equals(top)) && isAmazonHome(top, observed[1])) {
+            if (paused || !launchIfNeeded()) return;
+        } else {
+            if ("android".equals(top) || "com.android.systemui".equals(top)
+                    || HomeLaunchPolicy.isTransientWindowClass(observed[1])) return;
             paused = false;
-            if (top != null) {
-                if (isLauncherPackage(top)) RamGuardian.scheduleAfterHome(this);
-                else if (!getPackageName().equals(top)) RamGuardian.recordForegroundApp(this, top);
+            if (scheduled != null) {
+                AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
+                if (alarms != null) alarms.cancel(scheduled);
+                scheduled = null;
             }
-            return;
+            if (isLauncherPackage(top)) RamGuardian.scheduleAfterHome(this);
+            else if (!getPackageName().equals(top)) RamGuardian.recordForegroundApp(this, top);
         }
-        if (!paused && isMasterEnabled(this) && isAmazonHome(top, topClass)) launchIfNeeded();
+        lastHandled = evidence.foregroundTime();
     }
 
     private static boolean isAmazonHome(String pkg, String cls) {
@@ -202,13 +210,12 @@ public final class Keeper extends Service {
         return false;
     }
 
-    private void launchIfNeeded() {
-        if (!isMasterEnabled(this) || paused) return;
+    private boolean launchIfNeeded() {
+        if (!isMasterEnabled(this) || paused) return false;
         long now = SystemClock.elapsedRealtime();
-        if (now - lastLaunch < DEBOUNCE_MS) return;
+        if (now - lastLaunch < DEBOUNCE_MS) return false;
         LauncherCatalog.Target target = LauncherController.resolveActiveOrFallback(this);
-        if (target == null) return;
-        lastLaunch = now;
+        if (target == null) return true;
         Intent intent = LauncherController.buildLaunchIntent(this, target);
         int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
@@ -217,8 +224,12 @@ public final class Keeper extends Service {
         AlarmManager alarms = (AlarmManager) getSystemService(Context.ALARM_SERVICE);
         if (alarms != null) {
             alarms.setExact(AlarmManager.ELAPSED_REALTIME_WAKEUP, now, pending);
+            scheduled = pending;
+            lastLaunch = now;
             Log.i(ProductIdentity.LOG_TAG, "Keeper queued launcher: " + target.packageName);
+            return true;
         }
+        return false;
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {

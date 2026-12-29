@@ -22,12 +22,10 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Debug;
-import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
 import android.os.SystemClock;
-import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Log;
 import android.util.DisplayMetrics;
@@ -46,13 +44,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.MessageDigest;
 import java.text.DateFormat;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -111,13 +106,14 @@ public final class ManagerActivity extends Activity {
 
     private TextView launcherReleaseStatus;
     private String lastReleasePkg;
-    private String lastReleaseUrl;
-    private String lastReleaseDigest;
     private String lastReleaseTag;
-    private String lastReleaseAssetName;
     private boolean latestCheckInProgress;
-    private File pendingApk;
-    private String pendingApkPackage;
+    private static final int REQ_INSTALL = 4103;
+    private static final int REQ_REMOVE = 4104;
+    private InstallerCache pendingApk;
+    private String removingPackage;
+    private boolean installerOpen;
+    private boolean resumed;
     private boolean waitingForInstallPermission;
     private volatile boolean downloadInProgress;
 
@@ -235,10 +231,16 @@ public final class ManagerActivity extends Activity {
         String baseline = controls.getString(SYSTEM_REVISION, null);
         if (baseline == null) controls.edit().putString(SYSTEM_REVISION, systemRevision()).apply();
         else revisionChanged = !baseline.equals(systemRevision());
-        syncPendingApkFromDisk();
+        if (state != null) {
+            installerOpen = state.getBoolean("installerOpen");
+            waitingForInstallPermission = state.getBoolean("installPermission");
+            removingPackage = state.getString("removingPackage");
+            if (state.getBoolean("launcherPage")) currentPage = "LAUNCHERS";
+        }
+        pendingApk = InstallerCache.restore(this);
         logEvent("Gerenciador aberto (v" + APP_VERSION + ")");
         buildShell();
-        showPage("INÍCIO");
+        showPage(currentPage);
         registerPredictiveBackCallback();
     }
 
@@ -353,51 +355,70 @@ public final class ManagerActivity extends Activity {
             else AlarmTuning.release(this);
             Guard.refreshAlarmTuning();
         }
-        if (waitingForInstallPermission) {
-            waitingForInstallPermission = false;
-            if (canInstallUnknownSources() && pendingApk != null && pendingApk.exists()) {
-                startInstaller(pendingApk);
-            }
-        }
+        resumed = true;
+        boolean returned = installerOpen;
+        boolean permission = waitingForInstallPermission;
+        installerOpen = waitingForInstallPermission = false;
+        pendingApk = InstallerCache.restore(this);
+        String notice = reconcilePackages(returned);
         refreshDynamicStatus();
         if ("INÍCIO".equals(currentPage)) scheduleHomeRefresh();
         if ("DESEMPENHO".equals(currentPage)) startPerformanceMonitor();
         else if ("LAUNCHERS".equals(currentPage)) showPage("LAUNCHERS");
-        cleanupInstalledApks();
+        if (notice != null) setGlobalNotice(notice);
+        if (permission && pendingApk != null) {
+            if (canInstallUnknownSources()) startInstaller();
+            else setGlobalNotice("Autorização pendente. Retome a instalação quando quiser.");
+        }
     }
 
-    /** Frees private Downloads storage once downloaded APK matches or trails installed version. */
-    private void cleanupInstalledApks() {
-        if (downloadInProgress) return;
-        workerExecutor.execute(() -> {
+    @Override protected void onPause() {
+        resumed = false;
+        super.onPause();
+    }
+
+    @Override protected void onSaveInstanceState(Bundle out) {
+        out.putBoolean("installerOpen", installerOpen);
+        out.putBoolean("installPermission", waitingForInstallPermission);
+        out.putString("removingPackage", removingPackage);
+        out.putBoolean("launcherPage", "LAUNCHERS".equals(currentPage));
+        super.onSaveInstanceState(out);
+    }
+
+    // Some TV installers return RESULT_CANCELED even on success. Confirm the package,
+    // version and activity before changing anything in the catalog.
+    private String reconcilePackages(boolean returned) {
+        String removed = removingPackage;
+        removingPackage = null;
+        if (removed != null) {
             try {
-                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dir == null || !dir.isDirectory()) return;
-                File[] files = dir.listFiles();
-                if (files == null) return;
-                PackageManager pm = getPackageManager();
-                for (File f : files) {
-                    if (f == null || !f.isFile()) continue;
-                    String name = f.getName();
-                    if (name.endsWith(".part") && !downloadInProgress) {
-                        f.delete();
-                        continue;
-                    }
-                    if (!LauncherCatalog.isSafeApkFilename(name)) continue;
-                    PackageInfo archive = pm.getPackageArchiveInfo(f.getAbsolutePath(), 0);
-                    if (archive == null || archive.packageName == null) {
-                        f.delete();
-                        continue;
-                    }
-                    try {
-                        PackageInfo installed = pm.getPackageInfo(archive.packageName, 0);
-                        if (installed != null && installed.versionCode >= archive.versionCode) {
-                            f.delete();
-                        }
-                    } catch (PackageManager.NameNotFoundException ignored) { }
-                }
-            } catch (Throwable ignored) { }
-        });
+                getPackageManager().getPackageInfo(removed, 0);
+                return "O pacote continua instalado. Seleção preservada.";
+            } catch (PackageManager.NameNotFoundException missing) {
+                RamGuardian.forgetForegroundApp(this, removed);
+                sendHomeControl(Guard.ACTION_TARGET_CHANGED);
+                logEvent("Remoção confirmada: " + removed);
+                return "Pacote removido. Destino HOME atualizado.";
+            }
+        }
+        if (pendingApk == null) return returned ? "Arquivo indisponível. Confira o catálogo." : null;
+        InstallerPolicy.Result status = pendingApk.result(this);
+        if (status == InstallerPolicy.Result.PENDING) {
+            return returned ? "Instalação não confirmada. Você pode retomar ou descartar o APK." : null;
+        }
+        String pkg = pendingApk.pkg;
+        String cls = LauncherController.resolveMainActivity(this, pkg);
+        if (status == InstallerPolicy.Result.INSTALLED && pendingApk.external && !cls.isEmpty()
+                && LauncherCatalog.findBuiltIn(pkg) == null && !isManuallyRegisteredLauncher(pkg)) {
+            LauncherController.registerCustomLauncher(this, pkg, cls, LauncherController.resolveAppLabel(this, pkg));
+        }
+        pendingApk.discard(this);
+        pendingApk = null;
+        sendHomeControl(Guard.ACTION_TARGET_CHANGED);
+        if (status == InstallerPolicy.Result.NEWER) return "O aparelho já tem uma versão mais recente.";
+        if (cls.isEmpty()) return "Pacote instalado sem atividade de abertura detectada.";
+        logEvent("Versão instalada confirmada: " + pkg);
+        return "Versão instalada confirmada. Confira o destino HOME no catálogo.";
     }
 
     @Override protected void onStop() {
@@ -507,26 +528,6 @@ public final class ManagerActivity extends Activity {
         processResults = null;
         try { setContentView(new View(this)); }
         catch (Throwable ignored) { }
-    }
-
-    private void syncPendingApkFromDisk() {
-        try {
-            File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-            if (dir == null || !dir.isDirectory()) return;
-            File[] files = dir.listFiles();
-            if (files == null) return;
-            File newest = null;
-            for (File f : files) {
-                if (f != null && f.isFile() && LauncherCatalog.isSafeApkFilename(f.getName()) && f.length() >= 300000L) {
-                    if (newest == null || f.lastModified() > newest.lastModified()) newest = f;
-                }
-            }
-            if (newest != null) {
-                pendingApk = newest;
-                PackageInfo info = getPackageManager().getPackageArchiveInfo(newest.getAbsolutePath(), 0);
-                pendingApkPackage = info != null ? info.packageName : null;
-            }
-        } catch (Throwable ignored) { }
     }
 
     private boolean isPortrait() {
@@ -1011,7 +1012,7 @@ public final class ManagerActivity extends Activity {
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
 
         LinearLayout hero = card();
-        TextView headline = text(active.label + " no botão HOME", portraitTitleSize(), TEXT, true);
+        TextView headline = text((resolved == null ? "Tela Amazon" : resolved.label) + " no botão HOME", portraitTitleSize(), TEXT, true);
         hero.addView(headline);
         TextView desc = text(
                 "Motor HOME com sinais antecipados por READ_LOGS e Acessibilidade. O flash da Amazon ainda depende de validação em cada Fire OS. Guardião de RAM calibrado para Fire TV.",
@@ -1043,7 +1044,7 @@ public final class ManagerActivity extends Activity {
 
         if (Guard.hasCompetingAccessibilityOverride(this)) {
             TextView warnBox = text(
-                    "Concorrência Override detectada: a acessibilidade de " + active.label + " está ativa junto com o Guard. Desative a substituição interna do launcher para evitar disputa no HOME.",
+                    "Guard e " + active.label + " aparecem na Acessibilidade. Se os dois controlam HOME, desative a substituição interna do launcher.",
                     12, WARN, true);
             warnBox.setPadding(dp(12), dp(10), dp(12), dp(10));
             warnBox.setBackground(panelDrawable(0xFF261D12, WARN, 1, 10));
@@ -1055,7 +1056,8 @@ public final class ManagerActivity extends Activity {
         LinearLayout heroActions = new LinearLayout(this);
         heroActions.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
 
-        Button openBtn = actionButton("Abrir " + active.label, false);
+        Button openBtn = actionButton(resolved == null ? "Sem launcher disponível" : "Abrir " + resolved.label, false);
+        openBtn.setEnabled(resolved != null);
         openBtn.setTag(Boolean.TRUE);
         styleActionButton(openBtn, false);
         openBtn.setOnClickListener(v -> openActiveLauncher());
@@ -1099,12 +1101,12 @@ public final class ManagerActivity extends Activity {
         updateHomeMemory();
         addLine(memory, "Memória do aplicativo", ownMemorySummary());
         homeAutoCleanupValue = addLine(memory, "Guardião 2º plano", autoCleanupStatus(false));
-        addLine(memory, "Último app protegido", RamGuardian.getLastProtectedUserAppDisplay(this));
+        addLine(memory, "Protegidos · mais recente primeiro", RamGuardian.recentDisplay(this));
 
         LinearLayout device = detachedCard();
         addCardHeader(device, "Motor HOME", "Detecção, encaminhamento e recuperação");
         SharedPreferences homeControls = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE);
-        addLine(device, "Launcher ativo", active.label + " (" + packageVersion(active.packageName) + ")");
+        addLine(device, "Launcher disponível", resolved == null ? "Tela Amazon" : resolved.label + " (" + packageVersion(resolved.packageName) + ")");
         addLine(device, "Launcher de recuperação", fallback == null ? "Não definido (usa tela Amazon)" : fallback.label);
         addLine(device, "Aparelho / Mecanismo", safe(Build.MODEL) + " · " + mechanismName());
         homeEngineStateValue = addLine(device, "Estado do motor HOME", homeEngineState());
@@ -1115,7 +1117,7 @@ public final class ManagerActivity extends Activity {
         homeLatencyValue = addLine(device, "Última janela medida", homeLatencySummary());
         addLine(device, "Aceleração HOME", AlarmTuning.describe(this));
         if (revisionChanged) addLine(device, "Sistema atualizado", "Confira HOME e permissões em Configurações");
-        homeOverrideValue = addLine(device, "Concorrência Override", overrideContentionSummary());
+        homeOverrideValue = addLine(device, "Possível disputa por HOME", overrideContentionSummary());
         addDivider(device);
         addButton(device, "Gerenciar Launchers & APKs", () -> showPage("LAUNCHERS"), false);
 
@@ -1147,14 +1149,15 @@ public final class ManagerActivity extends Activity {
     }
 
     private void showLaunchers() {
-        syncPendingApkFromDisk();
         boolean portrait = isPortrait();
         LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
 
         LinearLayout summary = card();
         addCardHeader(summary, "Gerenciador Universal", "Alvo HOME e Recuperação");
-        addLine(summary, "Launcher ativo no HOME", active.label + " · " + active.packageName);
+        LauncherCatalog.Target effective = LauncherController.resolveActiveOrFallback(this);
+        addLine(summary, "Destino disponível", effective == null ? "Tela Amazon" : effective.label);
+        addLine(summary, "Launcher preferido", active.label + " · " + active.packageName);
         addLine(summary, "Atividade detectada", active.activityClass.isEmpty() ? "Resolução automática" : active.activityClass);
         addLine(summary, "Launcher de recuperação", fallback == null ? "Nenhum (abre Amazon se o alvo falhar)" : fallback.label + " · " + fallback.packageName);
         launcherReleaseStatus = text(
@@ -1187,8 +1190,14 @@ public final class ManagerActivity extends Activity {
         topBtns.addView(addCustom, p2);
         summary.addView(topBtns, tbLp);
 
-        if (pendingApk != null && pendingApk.exists()) {
-            addButton(summary, "Retomar instalação: " + pendingApk.getName(), () -> startInstaller(pendingApk), false);
+        if (pendingApk != null && pendingApk.file.isFile()) {
+            addButton(summary, "Retomar instalação: " + pendingApk.pkg, this::startInstaller, false);
+            addButton(summary, "Descartar APK pendente", () -> {
+                if (packageBusy() || pendingApk == null) return;
+                pendingApk.discard(this);
+                pendingApk = null;
+                showPage("LAUNCHERS");
+            }, false);
         }
         if (fallback != null) {
             addButton(summary, "Remover launcher de recuperação", () -> {
@@ -1244,10 +1253,10 @@ public final class ManagerActivity extends Activity {
 
         LinearLayout meta = new LinearLayout(this);
         meta.setOrientation(LinearLayout.VERTICAL);
-        String statusTag = isActive ? " · ATIVO NO HOME" : (isFallback ? " · RECUPERAÇÃO" : "");
+        String statusTag = isActive ? " · PREFERIDO" : (isFallback ? " · RECUPERAÇÃO" : "");
         TextView title = text(entry.label + statusTag, portrait ? 14 : 15, isActive ? ACCENT : TEXT, true);
         meta.addView(title);
-        String actDisplay = info.resolvedActivity.isEmpty() ? "detecção automática" : info.resolvedActivity;
+        String actDisplay = info.resolvedActivity.isEmpty() ? (info.installed ? "indisponível" : "a detectar") : info.resolvedActivity;
         TextView sub = text(
                 entry.packageName + " · " + (info.installed ? "Instalado " + info.versionLabel : "Não instalado")
                         + "\nAtividade: " + actDisplay,
@@ -1265,16 +1274,22 @@ public final class ManagerActivity extends Activity {
 
         List<Button> buttons = new ArrayList<>();
 
-        if (info.installed && !isActive) {
+        if (info.installed && !info.resolvedActivity.isEmpty() && !isActive) {
             Button useBtn = actionButton("Usar no HOME", true);
             useBtn.setTag(Boolean.TRUE);
             styleActionButton(useBtn, false);
             useBtn.setOnClickListener(v -> activateLauncher(entry.packageName, info.resolvedActivity, entry.label));
             buttons.add(useBtn);
         }
-        if (info.installed && !isActive && !isFallback) {
+        if (info.installed && !info.resolvedActivity.isEmpty() && !isActive && !isFallback) {
             Button fbBtn = actionButton("Definir recuperação", true);
             fbBtn.setOnClickListener(v -> {
+                if (LauncherController.availableActivity(this, new LauncherCatalog.Target(
+                        entry.packageName, info.resolvedActivity, entry.label)).isEmpty()) {
+                    showPage("LAUNCHERS");
+                    setGlobalNotice("Launcher indisponível para recuperação.");
+                    return;
+                }
                 LauncherController.setFallbackTarget(this, entry.packageName, info.resolvedActivity, entry.label);
                 sendHomeControl(Guard.ACTION_TARGET_CHANGED);
                 logEvent("Launcher de recuperação definido: " + entry.label);
@@ -1286,6 +1301,18 @@ public final class ManagerActivity extends Activity {
             Button removeRegistrationBtn = actionButton("Remover registro manual", true);
             removeRegistrationBtn.setOnClickListener(v -> confirmRemoveCustomLauncher(entry));
             buttons.add(removeRegistrationBtn);
+        }
+        if ("me.efesser.flauncher".equals(entry.packageName)) {
+            Button store = actionButton("Ver no Google Play", false);
+            store.setOnClickListener(v -> {
+                try {
+                    startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(
+                            "https://play.google.com/store/apps/details?id=me.efesser.flauncher")));
+                } catch (android.content.ActivityNotFoundException unavailable) {
+                    setGlobalNotice("Sem navegador ou loja. Importe o APK pelo seletor.");
+                }
+            });
+            buttons.add(store);
         }
         if (entry.hasOfficialUpdateFeed()) {
             Button updBtn = actionButton(info.installed ? "Atualizar oficial" : "Instalar oficial", true);
@@ -1345,6 +1372,11 @@ public final class ManagerActivity extends Activity {
     }
 
     private void activateLauncher(String pkg, String cls, String label) {
+        if (LauncherController.availableActivity(this, new LauncherCatalog.Target(pkg, cls, label)).isEmpty()) {
+            showPage("LAUNCHERS");
+            setGlobalNotice("O launcher não está disponível para abertura.");
+            return;
+        }
         LauncherController.setActiveTarget(this, pkg, cls, label);
         sendHomeControl(Guard.ACTION_TARGET_CHANGED);
         logEvent("Launcher HOME alterado para: " + label + " (" + pkg + ")");
@@ -1356,97 +1388,104 @@ public final class ManagerActivity extends Activity {
         new AlertDialog.Builder(this)
                 .setTitle("Desinstalar " + entry.label + "?")
                 .setMessage(wasActive
-                        ? "Este é o launcher ativo no momento. Após a remoção, o aplicativo promoverá o launcher de recuperação ou deixará a tela da Amazon acessível sem loop."
+                        ? "Este é o launcher ativo no momento. Se a remoção for confirmada, HOME usará a recuperação disponível ou a tela da Amazon. A preferência será mantida para uma reinstalação."
                         : "O instalador do Android será aberto para remover " + entry.packageName + ".")
                 .setNegativeButton("CANCELAR", (d, w) -> d.dismiss())
                 .setPositiveButton("DESINSTALAR", (d, w) -> {
+                    if (packageBusy()) return;
                     try {
-                        startActivity(LauncherController.buildUninstallIntent(entry.packageName));
+                        PackageInfo info = getPackageManager().getPackageInfo(entry.packageName, 0);
+                        if (!LauncherCatalog.isUninstallAllowed(getPackageName(), entry.packageName,
+                                LauncherController.isSystemPackage(info))) {
+                            setGlobalNotice("Pacote protegido contra remoção.");
+                            return;
+                        }
+                        removingPackage = entry.packageName;
+                        Intent remove = LauncherController.buildUninstallIntent(removingPackage);
+                        try {
+                            startActivityForResult(remove, REQ_REMOVE);
+                        } catch (android.content.ActivityNotFoundException unsupported) {
+                            startActivityForResult(remove.setAction(Intent.ACTION_DELETE), REQ_REMOVE);
+                        }
                         logEvent("Solicitada desinstalação de " + entry.label);
                     } catch (Exception e) {
+                        removingPackage = null;
                         setGlobalNotice("Falha ao iniciar desinstalação: " + e.getMessage());
                     }
                 })
                 .show();
     }
 
+    private boolean packageBusy() {
+        if (!downloadInProgress && !latestCheckInProgress && !installerOpen
+                && !waitingForInstallPermission && removingPackage == null) return false;
+        setGlobalNotice("Aguarde a operação em andamento.");
+        return true;
+    }
+
     private void pickExternalApk() {
+        if (packageBusy()) return;
+        Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType("*/*").putExtra(Intent.EXTRA_MIME_TYPES, new String[]{
+                        "application/vnd.android.package-archive", "application/octet-stream"});
         try {
-            Intent pick = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-            pick.addCategory(Intent.CATEGORY_OPENABLE);
-            pick.setType("application/vnd.android.package-archive");
-            pick.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"application/vnd.android.package-archive", "application/octet-stream", "*/*"});
-            startActivityForResult(pick, REQ_PICK_APK);
+            try {
+                startActivityForResult(pick, REQ_PICK_APK);
+            } catch (android.content.ActivityNotFoundException unsupported) {
+                pick.removeExtra(Intent.EXTRA_MIME_TYPES);
+                startActivityForResult(pick.setAction(Intent.ACTION_GET_CONTENT), REQ_PICK_APK);
+            }
         } catch (Exception e) {
-            setGlobalNotice("Seletor de arquivos indisponível. Copie o APK via ADB ou use Adicionar pacote manual.");
+            setGlobalNotice("Seletor indisponível. Instale o APK via ADB e volte ao catálogo.");
         }
     }
 
     private void importExternalApkFromUri(final Uri uri) {
+        if (packageBusy()) return;
+        if (!"content".equals(uri.getScheme())) {
+            setGlobalNotice("Escolha o APK usando um provedor de arquivos do sistema.");
+            return;
+        }
+        downloadInProgress = true;
         setGlobalNotice("Lendo APK externo selecionado…");
         workerExecutor.execute(() -> {
-            File tmp = null;
-            try {
-                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dir == null) throw new Exception("Pasta Downloads privada indisponível.");
-                if (!dir.exists()) dir.mkdirs();
-                String displayName = queryDisplayName(uri);
-                if (!LauncherCatalog.isSafeApkFilename(displayName)) {
-                    displayName = "external-launcher.apk";
-                }
-                tmp = new File(dir, displayName + ".part");
-                if (tmp.exists()) tmp.delete();
-                InputStream in = getContentResolver().openInputStream(uri);
-                if (in == null) throw new Exception("Não foi possível abrir o arquivo.");
-                FileOutputStream out = new FileOutputStream(tmp);
-                byte[] buf = new byte[16384];
-                int n;
-                try {
-                    while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
-                    out.flush();
-                } finally {
-                    try { out.close(); } catch (Exception ignored) { }
-                    try { in.close(); } catch (Exception ignored) { }
-                }
-                if (tmp.length() < 100000L) throw new Exception("Arquivo selecionado não parece um APK válido.");
-                PackageInfo archive = getPackageManager().getPackageArchiveInfo(tmp.getAbsolutePath(), 0);
-                if (archive == null || archive.packageName == null || archive.packageName.trim().isEmpty()) {
-                    throw new Exception("APK inválido ou corrompido.");
-                }
-                if (!LauncherCatalog.isValidLauncherTarget(getPackageName(), archive.packageName)) {
-                    throw new Exception("Pacote não permitido como launcher alvo: " + archive.packageName);
-                }
-                File targetFile = new File(dir, displayName);
-                if (targetFile.exists()) targetFile.delete();
-                if (!tmp.renameTo(targetFile)) throw new Exception("Falha ao preparar APK para instalação.");
-                CharSequence lblSeq = archive.applicationInfo != null
-                        ? archive.applicationInfo.loadLabel(getPackageManager()) : archive.packageName;
-                final String appLabel = (lblSeq != null && lblSeq.length() > 0) ? lblSeq.toString() : archive.packageName;
-                final String pkgName = archive.packageName;
-                LauncherController.registerCustomLauncher(this, pkgName, "", appLabel);
-                main.post(() -> {
-                    pendingApk = targetFile;
-                    pendingApkPackage = pkgName;
-                    logEvent("APK externo validado: " + appLabel + " (" + pkgName + ")");
-                    setGlobalNotice("APK validado (" + appLabel + "). Abrindo instalador…");
-                    startInstaller(targetFile);
-                });
+            try (InputStream in = getContentResolver().openInputStream(uri)) {
+                publishPreparedApk(InstallerCache.stage(this, in, -1L, null, null));
             } catch (Exception e) {
-                if (tmp != null) tmp.delete();
-                final String msg = e.getMessage();
-                main.post(() -> setGlobalNotice("Falha ao importar APK: " + msg));
+                packageError(e);
             }
         });
     }
 
-    private String queryDisplayName(Uri uri) {
-        android.database.Cursor c = null;
-        try {
-            c = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME}, null, null, null);
-            if (c != null && c.moveToFirst()) return c.getString(0);
-        } catch (Throwable ignored) { }
-        finally { if (c != null) try { c.close(); } catch (Throwable ignored) { } }
-        return uri.getLastPathSegment();
+    private void packageError(Exception failure) {
+        main.post(() -> {
+            downloadInProgress = false;
+            if (!isDestroyed()) setGlobalNotice("Falha ao preparar APK: " + failure.getMessage());
+        });
+    }
+
+    private void publishPreparedApk(InstallerCache entry) {
+        main.post(() -> {
+            downloadInProgress = false;
+            if (isFinishing() || isDestroyed()) {
+                entry.discard(this);
+                return;
+            }
+            InstallerPolicy.Result status = entry.result(this);
+            if (status != InstallerPolicy.Result.PENDING) {
+                entry.discard(this);
+                setGlobalNotice(status == InstallerPolicy.Result.NEWER
+                        ? "Uma versão mais recente já está instalada." : "Esta versão já está instalada.");
+                return;
+            }
+            entry.remember(this);
+            pendingApk = entry;
+            logEvent("APK validado: " + entry.pkg);
+            if (resumed && "LAUNCHERS".equals(currentPage)) {
+                showPage("LAUNCHERS");
+                startInstaller();
+            } else setGlobalNotice("APK pronto para retomar na aba Launchers.");
+        });
     }
 
     private void showAddCustomLauncherDialog() {
@@ -1490,10 +1529,7 @@ public final class ManagerActivity extends Activity {
 
     private void checkCatalogRelease(final LauncherCatalog.CatalogEntry entry) {
         if (!entry.hasOfficialUpdateFeed()) return;
-        if (latestCheckInProgress) {
-            setGlobalNotice("Consulta ao GitHub já em andamento…");
-            return;
-        }
+        if (packageBusy()) return;
         latestCheckInProgress = true;
         final String apiUrl = "https://api.github.com/repos/" + entry.githubRepo + "/releases/latest";
         setGlobalNotice("Consultando release oficial de " + entry.label + "…");
@@ -1523,7 +1559,7 @@ public final class ManagerActivity extends Activity {
                     if (LauncherCatalog.matchesReleaseAsset(name, entry.assetKeyword)) {
                         foundUrl = asset.getString("browser_download_url");
                         foundName = name;
-                        foundDigest = asset.optString("digest", "");
+                        foundDigest = asset.isNull("digest") ? "" : asset.optString("digest", "");
                         break;
                     }
                 }
@@ -1536,19 +1572,19 @@ public final class ManagerActivity extends Activity {
                 final String tag = json.optString("tag_name", "última versão");
                 main.post(() -> {
                     latestCheckInProgress = false;
+                    if (!resumed || isFinishing() || isDestroyed() || !"LAUNCHERS".equals(currentPage)) return;
                     lastReleasePkg = entry.packageName;
-                    lastReleaseUrl = url;
-                    lastReleaseDigest = digest;
-                    lastReleaseAssetName = name;
                     lastReleaseTag = tag;
                     if (launcherReleaseStatus != null) {
                         launcherReleaseStatus.setText("Release oficial de " + entry.label + ": " + tag + " (" + name + ")");
                     }
+                    String warning = "tv.dumbtv.home".equals(entry.packageName)
+                            ? "Este pacote também foi usado pelo Guard antigo. Se ele estiver instalado, confira a restauração do alarme e a assinatura antes de continuar.\n\n" : "";
                     new AlertDialog.Builder(this)
                             .setTitle(entry.label + " " + tag)
-                            .setMessage("Arquivo oficial: " + name + "\n\nDeseja baixar, validar o pacote e abrir o instalador do Fire OS?")
+                            .setMessage(warning + "Arquivo oficial: " + name + "\n\nDeseja baixar, validar o pacote e abrir o instalador do Fire OS?")
                             .setNegativeButton("AGORA NÃO", (d, w) -> d.dismiss())
-                            .setPositiveButton("BAIXAR E INSTALAR", (d, w) -> downloadCatalogApk(entry, url, name, digest, tag))
+                            .setPositiveButton("BAIXAR E INSTALAR", (d, w) -> downloadCatalogApk(entry, url, digest))
                             .show();
                 });
             } catch (Exception e) {
@@ -1561,17 +1597,11 @@ public final class ManagerActivity extends Activity {
         });
     }
 
-    private void downloadCatalogApk(
-            final LauncherCatalog.CatalogEntry entry,
-            final String url,
-            final String assetName,
-            final String digest,
-            final String tag) {
-        if (downloadInProgress) { setGlobalNotice("Download já em andamento…"); return; }
+    private void downloadCatalogApk(LauncherCatalog.CatalogEntry entry, String url, String digest) {
+        if (packageBusy()) return;
         downloadInProgress = true;
-        setGlobalNotice("Baixando " + entry.label + " " + tag + "…");
+        setGlobalNotice("Baixando " + entry.label + " " + lastReleaseTag + "…");
         workerExecutor.execute(() -> {
-            File partToClean = null;
             HttpURLConnection c = null;
             try {
                 c = (HttpURLConnection) new URL(url).openConnection();
@@ -1579,69 +1609,12 @@ public final class ManagerActivity extends Activity {
                 c.setReadTimeout(90000);
                 c.setInstanceFollowRedirects(true);
                 if (c.getResponseCode() != 200) throw new Exception("Download HTTP " + c.getResponseCode());
-                File dir = getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
-                if (dir == null) throw new Exception("Armazenamento privado indisponível.");
-                if (!dir.exists() && !dir.mkdirs()) throw new Exception("Não foi possível criar pasta de download.");
-                String safeName = LauncherCatalog.isSafeApkFilename(assetName) ? assetName : (entry.assetKeyword + "-latest.apk");
-                File part = new File(dir, safeName + ".part");
-                partToClean = part;
-                if (part.exists()) part.delete();
-                File apk = new File(dir, safeName);
-                InputStream in = c.getInputStream();
-                FileOutputStream out = new FileOutputStream(part);
-                byte[] buffer = new byte[16384];
-                int count;
-                final long total = c.getContentLength();
-                final MessageDigest sha = MessageDigest.getInstance("SHA-256");
-                long done = 0L;
-                int lastPct = -10;
-                try {
-                    while ((count = in.read(buffer)) != -1) {
-                        out.write(buffer, 0, count);
-                        sha.update(buffer, 0, count);
-                        done += count;
-                        if (total > 0L) {
-                            final int pct = (int) (done * 100L / total);
-                            if (pct >= lastPct + 10) {
-                                lastPct = pct;
-                                main.post(() -> { if (!isFinishing()) setGlobalNotice("Baixando " + entry.label + "… " + pct + "%"); });
-                            }
-                        }
-                    }
-                    out.flush();
-                } finally {
-                    try { out.close(); } catch (Exception ignored) { }
-                    try { in.close(); } catch (Exception ignored) { }
+                if (!"https".equals(c.getURL().getProtocol())) throw new Exception("Redirecionamento inválido.");
+                try (InputStream in = c.getInputStream()) {
+                    publishPreparedApk(InstallerCache.stage(this, in, c.getContentLengthLong(), digest, entry.packageName));
                 }
-                final String expected = digest == null ? "" : digest.trim().toLowerCase(Locale.US);
-                if (expected.startsWith("sha256:")) {
-                    StringBuilder hex = new StringBuilder();
-                    for (byte b : sha.digest()) hex.append(String.format(Locale.US, "%02x", b));
-                    if (!expected.substring(7).equals(hex.toString())) {
-                        throw new Exception("SHA-256 divergente do GitHub. Download descartado.");
-                    }
-                }
-                PackageInfo archive = getPackageManager().getPackageArchiveInfo(part.getAbsolutePath(), 0);
-                if (archive == null || !entry.packageName.equals(archive.packageName)) {
-                    throw new Exception("O APK não pertence ao pacote esperado (" + entry.packageName + ").");
-                }
-                if (apk.exists()) apk.delete();
-                if (!part.renameTo(apk)) throw new Exception("Não foi possível finalizar o arquivo APK.");
-                main.post(() -> {
-                    downloadInProgress = false;
-                    pendingApk = apk;
-                    pendingApkPackage = entry.packageName;
-                    logEvent("APK oficial baixado: " + entry.label + " " + tag);
-                    setGlobalNotice("APK validado: " + entry.label + ". Abrindo instalador…");
-                    startInstaller(apk);
-                });
             } catch (Exception e) {
-                if (partToClean != null) partToClean.delete();
-                final String message = e.getMessage();
-                main.post(() -> {
-                    downloadInProgress = false;
-                    setGlobalNotice("Falha no download: " + message);
-                });
+                packageError(e);
             } finally { if (c != null) c.disconnect(); }
         });
     }
@@ -1675,7 +1648,7 @@ public final class ManagerActivity extends Activity {
         addDivider(live);
         boolean autoGuardianOn = RamGuardian.isAutoEnabled(this);
         addLine(live, "Limpeza automática de RAM", autoCleanupStatus(true));
-        addLine(live, "Último app preservado", RamGuardian.getLastProtectedUserAppDisplay(this));
+        addLine(live, "Protegidos · mais recente primeiro", RamGuardian.recentDisplay(this));
         perfAutoAction = addLine(live, "Última ação automática", RamGuardian.getLastAutoActionSummary(this));
         if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             perfDecisions = addLine(live, "Avaliações automáticas na sessão", RamGuardian.decisionSummary());
@@ -1700,7 +1673,7 @@ public final class ManagerActivity extends Activity {
         addCardHeader(processes, "Análise por prioridade", "Apps em segundo plano");
         TextView processNote = text(
                 Build.VERSION.SDK_INT <= 28
-                        ? "Preserva launchers, workers de sincronização de cards (SmartTube/Nuvio/HBO), último app e caches leves."
+                        ? "Preserva launchers, workers de sincronização de cards (SmartTube/Nuvio/HBO), três últimos apps e caches leves."
                         : "Android 10+: usa Uso de Apps para listar apenas apps ociosos; a visibilidade varia por firmware.",
                 12, MUTED, false);
         processNote.setGravity(Gravity.TOP);
@@ -2580,7 +2553,7 @@ public final class ManagerActivity extends Activity {
                     pidsBefore.put(candidate.packageName, beforeSet);
                 }
                 if (runId != cleanupGeneration || !RamGuardian.canContinue(navigation)) break;
-                if (candidate.packageName.equals(RamGuardian.getLastProtectedUserApp(this))) continue;
+                if (RamGuardian.protectedRecent(this, candidate.packageName)) continue;
                 am.killBackgroundProcesses(candidate.packageName);
                 RamGuardian.manualSent(navigation, candidate.packageName);
                 requestedPkgs.add(candidate.packageName);
@@ -2782,7 +2755,7 @@ public final class ManagerActivity extends Activity {
 
         LinearLayout detectorCard = card();
         addCardHeader(detectorCard, "1. Motor HOME Universal", "Detecção antecipada e aceleração");
-        addLine(detectorCard, "Launcher ativo", active.label + " (" + active.packageName + ")");
+        addLine(detectorCard, "Launcher preferido", active.label + " (" + active.packageName + ")");
         addLine(detectorCard, "Mecanismo HOME", homeEngineState());
         addLine(detectorCard, "Detector antecipado (READ_LOGS)", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Permissão concedida" : "Aguardando ADB"));
         readerValue = addLine(detectorCard, "Leitor de eventos do Guard", watcherState(homeControls));
@@ -2799,7 +2772,7 @@ public final class ManagerActivity extends Activity {
                 showPage("CONFIGURAÇÕES");
             }, false);
         }
-        settingsOverrideValue = addLine(detectorCard, "Concorrência Override", overrideContentionSummary());
+        settingsOverrideValue = addLine(detectorCard, "Possível disputa por HOME", overrideContentionSummary());
         addDivider(detectorCard);
         addButton(detectorCard, homeEnabled ? "Pausar mecanismo HOME" : "Ativar mecanismo HOME", () -> {
             boolean next = !getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).getBoolean("master_enabled", true);
@@ -2996,7 +2969,7 @@ public final class ManagerActivity extends Activity {
         if (!RamGuardian.isAutoEnabled(this)) return "Desativado pelo usuário";
         if (!RamGuardian.hasUsageAccess(this)) return "Ativo · aguardando Uso de Apps";
         return includeDetails
-                ? "Ativo · preserva launcher, sincronização de cards, último app e recentes"
+                ? "Ativo · preserva launcher, sincronização de cards, três últimos apps e demais recentes"
                 : "Ativo (calibrado)";
     }
 
@@ -3056,8 +3029,8 @@ public final class ManagerActivity extends Activity {
         if (Build.VERSION.SDK_INT < 28) return "Não aplicável no Keeper";
         LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
         return Guard.hasCompetingAccessibilityOverride(this)
-                ? "Concorrência ativa (desative no " + active.label + ")"
-                : "Sem concorrência (motor HOME exclusivo)";
+                ? "Confira a substituição interna no " + active.label
+                : "Sem serviço concorrente detectado";
     }
 
     private String homeLatencySummary() {
@@ -3128,15 +3101,30 @@ public final class ManagerActivity extends Activity {
         } catch (Throwable t) { return false; }
     }
 
-    private void startInstaller(File apk) {
-        if (apk == null || !apk.exists() || !LauncherCatalog.isSafeApkFilename(apk.getName())) {
+    private void startInstaller() {
+        if (packageBusy() || !resumed) return;
+        pendingApk = InstallerCache.restore(this);
+        if (pendingApk == null) {
             setGlobalNotice("APK temporário não encontrado ou inválido.");
+            return;
+        }
+        String notice = reconcilePackages(false);
+        if (notice != null) {
+            showPage("LAUNCHERS");
+            setGlobalNotice(notice);
             return;
         }
         if (Build.VERSION.SDK_INT >= 26 && !canInstallUnknownSources()) {
             waitingForInstallPermission = true;
             setGlobalNotice("Autorize a instalação de apps desconhecidos para Fire Home Bridge e retorne.");
-            try { startActivity(new Intent("android.settings.MANAGE_UNKNOWN_APP_SOURCES", Uri.parse("package:" + getPackageName()))); }
+            try {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.fromParts("package", getPackageName(), null)));
+                } catch (android.content.ActivityNotFoundException missing) {
+                    startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                }
+            }
             catch (Exception e) {
                 waitingForInstallPermission = false;
                 setGlobalNotice("Abra as permissões de instalação nas configurações do Fire OS.");
@@ -3144,14 +3132,24 @@ public final class ManagerActivity extends Activity {
             return;
         }
         try {
-            Uri uri = Uri.parse("content://" + getPackageName() + ".apkprovider/" + Uri.encode(apk.getName()));
+            Uri uri = Uri.parse("content://" + getPackageName() + ".apkprovider/" + Uri.encode(pendingApk.file.getName()));
             Intent intent = new Intent(Intent.ACTION_VIEW);
             intent.setDataAndType(uri, "application/vnd.android.package-archive");
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
-            startActivity(intent);
-            logEvent("Instalador do Fire OS aberto para " + apk.getName());
+            intent.setClipData(android.content.ClipData.newRawUri("APK", uri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.putExtra(Intent.EXTRA_RETURN_RESULT, true);
+            installerOpen = true;
+            try {
+                startActivityForResult(intent, REQ_INSTALL);
+            } catch (android.content.ActivityNotFoundException unavailable) {
+                intent.setAction(Intent.ACTION_INSTALL_PACKAGE);
+                intent.setData(uri);
+                startActivityForResult(intent, REQ_INSTALL);
+            }
+            logEvent("Instalador do Fire OS aberto para " + pendingApk.pkg);
             setGlobalNotice("Instalador aberto. Confirme a instalação na TV.");
         } catch (Exception e) {
+            installerOpen = false;
             setGlobalNotice("Não foi possível abrir o instalador: " + e.getMessage());
         }
     }

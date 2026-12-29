@@ -14,6 +14,8 @@ final class HomeEvidence {
     private String pkg;
     private String activity;
     private long latest;
+    private long foregroundTime;
+    long foregroundTime() { return pkg == null ? -1L : foregroundTime; }
 
     HomeEvidence(long start) { latest = start; }
 
@@ -21,6 +23,7 @@ final class HomeEvidence {
         if (when < latest) return;
         latest = when;
         if (foreground) {
+            foregroundTime = when;
             pkg = name;
             activity = cls;
         } else if (pkg != null && pkg.equals(name) && (cls == null || cls.equals(activity))) {

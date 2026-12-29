@@ -1,6 +1,10 @@
 # Andamento do Fire Home Bridge
 
-**22/12/2026 · Prévia 4.0.4 · Código 47**
+**29/12/2026 · Candidata 4.0.5 · Código 48**
+
+O novo bloco protege os três últimos apps, evita reaberturas durante a navegação e verifica o resultado das operações do catálogo. As referências de distribuição abaixo correspondem à última prévia publicada.
+
+**Prévia anterior 4.0.4 · Código 47**
 
 A [compilação 27](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.4-build.27) coordena as limpezas manual e automática e permite comparar o consumo dos apps listados em aparelhos com acesso ao PSS. A [validação física acumulada](VALIDACAO.md) e a aprovação da versão estável continuam pendentes.
 
@@ -31,7 +35,8 @@ Usar o [roteiro no aparelho](VALIDACAO.md) com a candidata assinada mais recente
 - [ ] Atualizar sem desinstalar e conferir dados, permissões, Acessibilidade e launcher escolhido.
 - [ ] Percorrer as telas com o controle e verificar os limites dos botões.
 - [ ] Testar HOME simples e em sequência a partir de outro app. Observar flashes, retornos indevidos e aberturas tardias.
-- [ ] Conferir a limpeza com reprodução ativa e a retomada de aplicativos usuais.
+- [ ] Conferir a ordem dos três apps, reprodução ativa e retomada dos aplicativos usuais.
+- [ ] Navegar sem pressa após HOME. Conferir cancelamento e confirmação de instalação e remoção com um launcher secundário.
 - [ ] Pausar o mecanismo, conferir o alarme, reativar e verificar o HOME após reiniciar.
 - [ ] Registrar o resultado da rodada e decidir se a versão pode ser publicada como estável.
 

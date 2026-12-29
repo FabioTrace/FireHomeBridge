@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 4.0.5 · código 48 · candidata
+
+- O Guard evita reenviar uma abertura com o launcher já visível, agrupa sinais e interrompe tentativas pendentes ao detectar navegação. O Keeper passa a distinguir eventos já processados em aparelhos anteriores à API 28.
+- Os três últimos apps distintos observados ficam fora da limpeza automática e manual, mesmo depois da janela de uso recente. O primeiro da lista mantém a proteção anterior. O sistema pode liberar memória por conta própria.
+- O catálogo confere o pacote, a versão e a disponibilidade de abertura. Corrigidos o pacote do DumbTV e o endereço do FLauncher. O DumbTV usa o mesmo identificador do Guard antigo.
+- A importação e o download usam o mesmo fluxo de validação. O APK pendente fica em cache privado e pode ser descartado. A desinstalação pede confirmação ao sistema com a permissão normal `REQUEST_DELETE_PACKAGES`. Cancelar preserva a seleção.
+
 ## 4.0.4 · código 47 · prévia
 
 [Compilação 27](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.4-build.27) · [Testes e assinatura](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965695837) · [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965945237)
