@@ -1,21 +1,17 @@
 # Andamento do Fire Home Bridge
 
-**29/12/2026 · Candidata 4.0.5 · Código 48**
+**29/12/2026 · Prévia 4.0.5 · Código 48**
 
-O novo bloco protege os três últimos apps, evita reaberturas durante a navegação e verifica o resultado das operações do catálogo. As referências de distribuição abaixo correspondem à última prévia publicada.
-
-**Prévia anterior 4.0.4 · Código 47**
-
-A [compilação 27](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.4-build.27) coordena as limpezas manual e automática e permite comparar o consumo dos apps listados em aparelhos com acesso ao PSS. A [validação física acumulada](VALIDACAO.md) e a aprovação da versão estável continuam pendentes.
+A [compilação 29](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.5-build.29) protege os três apps mais recentes, evita reaberturas durante a navegação e confere as alterações no catálogo de launchers. A [validação física acumulada](VALIDACAO.md) e a aprovação da versão estável continuam pendentes.
 
 ## O que já foi entregue
 
 | Frente | Resultado | Verificação |
 | --- | --- | --- |
 | Projeto | Fontes Android, recursos, testes, instalador e histórico organizados na `main`. Repositório renomeado para FireHomeBridge. | [Estrutura do projeto](../README.md#projeto) |
-| Compilação | As 14 suítes Java passaram no Windows. O Actions conferiu o pacote, a versão, a assinatura e o certificado de referência. | [Execução 27](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965695837) |
+| Compilação | As 17 suítes Java passaram no Windows. O Actions conferiu o pacote, a versão, a assinatura e o certificado de referência. | [Execução 29](https://github.com/FabioTrace/FireHomeBridge/actions/runs/52466762671) |
 | Instalação | O instalador confere a integridade do APK, o dispositivo e o usuário antes da instalação. Permissões adicionais dependem de uma opção explícita. | [Testes com ADB simulado](../tools/ci/test-installer.ps1) |
-| Distribuição | Os cinco arquivos da prévia correspondem aos da compilação 27. O APK avulso é idêntico ao do instalador. | [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965945237) |
+| Distribuição | Os cinco arquivos da prévia correspondem aos da compilação 29. O APK avulso é idêntico ao do instalador. | [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/52467082015) |
 
 ## O que mudou no aplicativo
 
@@ -25,8 +21,8 @@ A [compilação 27](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4
 | Acessibilidade | O painel diferencia Guard habilitado, conectado e pausado. O leitor mostra o estado da sessão atual e rejeita sinais de sessões encerradas. | Confirmar o estado ao pausar, reativar e reiniciar o aparelho. |
 | Sistema | A primeira abertura registra a versão do sistema no aparelho. Se ela mudar, o painel sugere revisar HOME e permissões. | Conferir o aviso quando o aparelho receber uma atualização. |
 | Alarme | Na API 28, o Guard acompanha mudanças externas enquanto conectado. O registro de recuperação permanece até a confirmação da restauração. | Pausar pelo app e conferir a restauração. Preservar os dados em caso de conflito. |
-| HOME e launchers | Janelas duplicadas mantêm as verificações em curso. Desempenho separa os descartes do leitor e do Guard e indica a maior demora na entrega do sinal. | Comparar o resultado com a tela da TV após toques isolados e em sequência. Observar flashes e aberturas tardias. |
-| Memória | O painel mostra os motivos da avaliação automática. Os lotes não se sobrepõem. Até a API 28, é possível comparar o PSS de duas análises. Nas APIs 29 a 33, a seleção protege atividades e serviços em primeiro plano observados. | Conferir a variação de RAM disponível, a reprodução de mídia e o custo de reabrir apps. Ainda não há ganho de desempenho comprovado na TV. |
+| HOME e launchers | O Guard interrompe repetições ao detectar navegação. O catálogo diferencia preferência e destino disponível e permite retomar ou descartar o APK pendente. | Comparar o resultado com a tela da TV após toques isolados e em sequência. Observar flashes e aberturas tardias. |
+| Memória | A proteção dos três apps mais recentes vale para as duas modalidades de limpeza. Os lotes não se sobrepõem. Até a API 28, é possível comparar o PSS de duas análises. Nas APIs 29 a 33, a seleção protege atividades e serviços em primeiro plano observados. | Conferir a variação de RAM disponível, a reprodução de mídia e o custo de reabrir apps. Ainda não há ganho de desempenho comprovado na TV. |
 
 ## Validação física acumulada
 

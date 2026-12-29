@@ -4,24 +4,24 @@
 
 Escolha qual launcher abrir com o botão **HOME** do Fire TV, confira o estado do serviço de Acessibilidade e gerencie os aplicativos em segundo plano. O Fire Home Bridge é um aplicativo Android.
 
-## Baixar a prévia 4.0.4
+## Baixar a prévia 4.0.5
 
-**[Baixar APK](https://github.com/FabioTrace/FireHomeBridge/releases/download/v4.0.4-build.27/FireHomeBridge-4.0.4.apk)** · **[Baixar instalador para Windows](https://github.com/FabioTrace/FireHomeBridge/releases/download/v4.0.4-build.27/FireHomeBridge-4.0.4-Install.zip)** · [Notas e hashes SHA-256](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.4-build.27)
+**[Baixar APK](https://github.com/FabioTrace/FireHomeBridge/releases/download/v4.0.5-build.29/FireHomeBridge-4.0.5.apk)** · **[Baixar instalador para Windows](https://github.com/FabioTrace/FireHomeBridge/releases/download/v4.0.5-build.29/FireHomeBridge-4.0.5-Install.zip)** · [Notas e hashes SHA-256](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.5-build.29)
 
-Versão de teste · código 47 · [compilação 27](https://github.com/FabioTrace/FireHomeBridge/actions/runs/50965695837) · [mudanças da versão](CHANGELOG.md)
+Versão de teste · código 48 · [compilação 29](https://github.com/FabioTrace/FireHomeBridge/actions/runs/52466762671) · [mudanças da versão](CHANGELOG.md)
 
 **[Ver andamento do projeto e tarefas pendentes](docs/ANDAMENTO.md)**
 
-| Estado | Fire Home Bridge 4.0.4 |
+| Estado | Fire Home Bridge 4.0.5 |
 | --- | --- |
-| Entregue | APK assinado e instalador. As limpezas manual e automática trabalham em sequência. O painel explica decisões de memória e mostra as entregas do leitor do HOME. Até a API 28, permite comparar o PSS por app entre análises. |
-| A validar no Fire TV | Atualização, navegação pelo controle, HOME, limpeza de memória, pausa e reinício. |
+| Entregue | APK assinado e instalador. O Bridge protege os três apps mais recentes, evita reabrir um launcher já visível e confere o resultado das instalações e remoções. |
+| A validar no Fire TV | Atualização, seleção após HOME, catálogo, retomada de apps, pausa e reinício. |
 | Próximas melhorias | Medir a pressão de memória e a retomada dos apps, ajustar a limpeza com base nos resultados e comparar a resposta do HOME. |
 
 ### Instalar ou atualizar
 
 1. **Escolha um dos downloads.** Use o APK para instalar diretamente no Fire TV ou o pacote para Windows se preferir instalar pelo ADB. O ZIP já contém o mesmo APK. Confira o SHA-256 do arquivo escolhido.
-2. **Preserve a instalação atual.** Se já usa uma versão de 4.0.0 a 4.0.3, instale a 4.0.4 diretamente por cima. Essas versões usam o pacote `com.firehome.manager`. Se ainda usa `tv.dumbtv.home`, pause o Guard antigo e confira a restauração do alarme antes de migrar.
+2. **Preserve a instalação atual.** Se já usa uma versão de 4.0.0 a 4.0.4, instale a 4.0.5 diretamente por cima. Essas versões usam o pacote `com.firehome.manager`. Se ainda usa `tv.dumbtv.home`, pause o Guard antigo e confira a restauração do alarme antes de migrar.
 3. **No Windows**, extraia o ZIP, execute `INSTALAR-FIRE-HOME-BRIDGE.bat` e informe o IPv4 exibido pelo Fire TV. Veja as [instruções de instalação](tools/windows/LEIA-ME.txt) para configurar as permissões opcionais.
 4. **Na TV**, escolha o launcher, confira se o Guard está conectado e teste o HOME. O instalador preserva os serviços de Acessibilidade. Uma primeira instalação pode exigir configuração adicional.
 

@@ -1,6 +1,8 @@
 # Histórico de versões
 
-## 4.0.5 · código 48 · candidata
+## 4.0.5 · código 48 · prévia
+
+[Compilação 29](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.5-build.29) · [Testes e assinatura](https://github.com/FabioTrace/FireHomeBridge/actions/runs/52466762671) · [Publicação verificada](https://github.com/FabioTrace/FireHomeBridge/actions/runs/52467082015)
 
 - O Guard evita reenviar uma abertura com o launcher já visível, agrupa sinais e interrompe tentativas pendentes ao detectar navegação. O Keeper passa a distinguir eventos já processados em aparelhos anteriores à API 28.
 - Os três últimos apps distintos observados ficam fora da limpeza automática e manual, mesmo depois da janela de uso recente. O primeiro da lista mantém a proteção anterior. O sistema pode liberar memória por conta própria.
