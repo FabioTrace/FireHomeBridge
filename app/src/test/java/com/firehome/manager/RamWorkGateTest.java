@@ -46,6 +46,29 @@ public final class RamWorkGateTest {
         assert work.beginManual(work.snapshot(), 8119) == -1;
         assert work.beginManual(work.snapshot(), 8120) >= 0;
 
+        RamWorkGate deferred = new RamWorkGate();
+        long running = deferred.reserve(100);
+        assert deferred.beginAuto(running);
+        assert deferred.reserve(101) < 0;
+        long snapshot = deferred.snapshot();
+        assert deferred.deferDelay(snapshot, 101) == 500;
+        assert deferred.deferDelay(snapshot, 102) < 0;
+        deferred.release(running);
+        assert deferred.consumeDeferred(snapshot);
+        assert !deferred.consumeDeferred(snapshot);
+        long reserved = deferred.reserve(601);
+        assert deferred.beginAuto(reserved);
+        deferred.sent(reserved, 4601);
+        deferred.release(reserved);
+        snapshot = deferred.snapshot();
+        assert deferred.deferDelay(snapshot, 700) == 3951;
+        deferred.navigationChanged(true);
+        deferred.navigationChanged(false);
+        assert !deferred.consumeDeferred(snapshot);
+        long newSnapshot = deferred.snapshot();
+        assert deferred.deferDelay(newSnapshot, 800) == 3851;
+        assert deferred.consumeDeferred(newSnapshot);
+
         RamDecisions decisions = new RamDecisions();
         decisions.record("HOME", RamDecisions.Reason.NORMAL);
         decisions.record("HOME", RamDecisions.Reason.NORMAL);

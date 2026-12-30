@@ -332,9 +332,15 @@ final class LauncherController {
             String enabled = Settings.Secure.getString(context.getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
             int master = Settings.Secure.getInt(context.getContentResolver(), Settings.Secure.ACCESSIBILITY_ENABLED, 0);
             if (master != 1 || enabled == null) return false;
-            String lower = enabled.toLowerCase(Locale.US);
-            return lower.contains(activePkg.toLowerCase(Locale.US))
-                    && lower.contains("com.firehome.manager/com.firehome.manager.guard");
+            boolean guard = false, launcher = false;
+            for (String value : enabled.split(":")) {
+                android.content.ComponentName component = android.content.ComponentName.unflattenFromString(value);
+                if (component == null) continue;
+                if (activePkg.equals(component.getPackageName())) launcher = true;
+                if (context.getPackageName().equals(component.getPackageName())
+                        && Guard.class.getName().equals(component.getClassName())) guard = true;
+            }
+            return guard && launcher;
         } catch (Throwable ignored) {
             return false;
         }

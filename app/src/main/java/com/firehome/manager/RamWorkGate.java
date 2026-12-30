@@ -7,6 +7,7 @@ final class RamWorkGate {
     private long verifyUntil;
     private boolean navigating;
     private boolean scheduled;
+    private boolean deferred;
     private int cancelled, busy, duringHome;
 
     synchronized void navigationChanged(boolean active) {
@@ -18,6 +19,7 @@ final class RamWorkGate {
         if (scheduled || running == generation) cancelled++;
         generation++;
         scheduled = false;
+        deferred = false;
     }
 
     synchronized long reserve(long now) {
@@ -31,6 +33,20 @@ final class RamWorkGate {
         }
         scheduled = true;
         return generation;
+    }
+
+    // One deferred evaluation may follow an active worker or its verification.
+    // Invalidation drops it, so it cannot survive a real app switch.
+    synchronized long deferDelay(long ticket, long now) {
+        if (!current(ticket) || scheduled || deferred || (running < 0 && now >= verifyUntil)) return -1L;
+        deferred = true;
+        return Math.max(500L, verifyUntil - now + 50L);
+    }
+
+    synchronized boolean consumeDeferred(long ticket) {
+        if (!deferred || !current(ticket)) return false;
+        deferred = false;
+        return true;
     }
 
     synchronized boolean beginAuto(long ticket) {

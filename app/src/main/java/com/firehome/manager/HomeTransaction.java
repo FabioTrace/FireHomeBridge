@@ -57,27 +57,30 @@ final class HomeTransaction {
     void invalidSignal() { invalid++; }
     void noTarget() { unavailable++; }
 
-    // Secondary signals must not restart the first retry budget. A physical DOWN
-    // retains the independent 75 ms debounce. A visible target needs no new intent.
+    // One in-flight destination has one budget, regardless of how many HOME
+    // signals arrive. The caller can explicitly interrupt an exhausted request
+    // for a new physical press. A visible launcher is observed, not relaunched.
     boolean request(long now, long wall, SignalKind kind, boolean visible, boolean physical) {
         if (kind != SignalKind.RECOVERY) {
-            if (pending && !physical && now - acceptedAt < USER_GRACE_MS) {
+            if (pending) {
                 coalesced++;
                 return false;
             }
             if (visible && kind == SignalKind.EARLY) {
-                if (checking() || physical) {
+                if (checking()) {
                     coalesced++;
                     return false;
                 }
-                // Passive observation must not mask a subsequent real Amazon window
-                // on devices without usage access, or restart an existing verification.
+                // Do not advance the early debounce clock during a passive check.
+                // A subsequent independently confirmed Amazon window is recoverable.
                 passive++;
                 return begin(now, wall, kind, true);
             }
         }
         return start(now, wall, kind, false);
     }
+
+    boolean trailingWindow(long now) { return gate.trailingWindow(now); }
 
     boolean start(long now, long wall, SignalKind kind, boolean quiet) {
         if (!gate.allow(now, pending, kind)) {

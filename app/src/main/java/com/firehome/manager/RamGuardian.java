@@ -422,8 +422,10 @@ final class RamGuardian {
         List<String> packages = recent(context).packages;
         if (packages.isEmpty()) return "Nenhum app recente registrado";
         StringBuilder text = new StringBuilder();
+        int rank = 0;
         for (String pkg : packages) {
             if (text.length() != 0) text.append(" · ");
+            text.append(++rank).append("º ");
             String label = pkg;
             try {
                 PackageManager pm = context.getPackageManager();
@@ -456,6 +458,10 @@ final class RamGuardian {
     }
 
     private static void schedule(Context context, String trigger, long delay) {
+        schedule(context, trigger, delay, true);
+    }
+
+    private static void schedule(Context context, String trigger, long delay, boolean mayDefer) {
         if (context == null || !RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)
                 || !isAutoEnabled(context)) return;
         long now = SystemClock.elapsedRealtime();
@@ -464,15 +470,31 @@ final class RamGuardian {
             return;
         }
         long ticket = WORK.reserve(now);
-        if (ticket < 0L) return;
         Context app = context.getApplicationContext();
+        if (ticket < 0L) {
+            if (mayDefer) {
+                long snapshot = WORK.snapshot();
+                long deferredDelay = WORK.deferDelay(snapshot, now);
+                if (deferredDelay >= 0L) MAIN.postDelayed(() -> {
+                    if (WORK.consumeDeferred(snapshot)) schedule(app, trigger, 0L, false);
+                }, deferredDelay);
+            }
+            return;
+        }
         MAIN.postDelayed(() -> {
             if (!WORK.current(ticket)) return;
             WORKER.execute(() -> {
                 if (!WORK.beginAuto(ticket)) return;
                 try {
                     Reason result = evaluateAndTrim(app, trigger, ticket);
-                    DECISIONS.record(trigger, WORK.current(ticket) || result == Reason.SENT
+                    boolean current = WORK.current(ticket);
+                    // A scan invalidated by navigation must not impose the full
+                    // pressure-scan cooldown on the next genuine HOME.
+                    if (current && result != Reason.NORMAL && result != Reason.LIMITED
+                            && result != Reason.USAGE && result != Reason.CANCELLED) {
+                        lastEvaluateElapsedMs = SystemClock.elapsedRealtime();
+                    }
+                    DECISIONS.record(trigger, current || result == Reason.SENT
                             ? result : Reason.CANCELLED);
                 } catch (RuntimeException unavailable) {
                     DECISIONS.record(trigger, Reason.UNAVAILABLE);
@@ -628,8 +650,6 @@ final class RamGuardian {
         boolean needsTrim = RamCleanupPolicy.underPressure(before.lowMemory, before.availMem, pressureFloor);
         if (!needsTrim) return Reason.NORMAL;
         if (lastEvaluateElapsedMs > 0L && nowElapsed - lastEvaluateElapsedMs < EVALUATE_MIN_INTERVAL_MS) return Reason.LIMITED;
-        lastEvaluateElapsedMs = nowElapsed;
-
         String protectedLastApp = getLastProtectedUserApp(app);
         Set<String> protectedHelpers = collectProtectedHelpers(app);
         List<BgTarget> targets = new ArrayList<>();
