@@ -88,7 +88,8 @@ def check_manifest():
 if __name__ == '__main__':
     check_tree(os.environ['GITHUB_SHA'])
     check_manifest()
-    certificate()
+    pin = (JAVA / PACKAGE.replace('.', '/') / 'SelfUpdatePolicy.java').read_text(encoding='utf8')
+    require('String CERT = "' + certificate() + '"' in pin, 'Self-update signing certificate mismatch')
     version, code = identity()
     print(f'{PACKAGE} {version} ({code})')
     with open(os.environ['GITHUB_ENV'], 'a', encoding='utf8') as env:

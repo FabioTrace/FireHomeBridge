@@ -33,6 +33,10 @@ public final class ApkProvider extends ContentProvider {
 
     private File apkFile(Uri uri) {
         String last = uri == null ? null : uri.getLastPathSegment();
+        if (uri != null && uri.getPathSegments().size() == 2
+                && "self-update".equals(uri.getPathSegments().get(0))) {
+            return SelfUpdate.servedFile(getContext(),last);
+        }
         if (!LauncherCatalog.isSafeApkFilename(last)) throw new IllegalArgumentException("Invalid APK URI");
         File dir = InstallerCache.directory(getContext());
         if (!last.equals(InstallerCache.currentFile(getContext())) || uri.getPathSegments().size() != 1) {

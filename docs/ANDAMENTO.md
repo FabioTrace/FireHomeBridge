@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.8 · código 51
+
+Atualização manual pela aba Início, inclusive prévias, com assinatura original, SHA-256 e código superior. Usa o instalador do sistema e cache separado do catálogo. Ao subir ou pressionar Voltar no conteúdo, preserva a aba ativa e retorna o foco à barra; um segundo Voltar na aba ativa sai do gerenciador. Nenhuma alteração na política HOME/RAM da 4.0.7, cuja validação física continua pendente.
+
 ## Candidata 4.0.7 · código 50
 
 A validação física da 4.0.6 relatou persistência do glitch e permanência na Amazon após HOME repetido. A candidata separa estado de primeiro plano e recuperação explícita, permite confirmar a chegada por foco de entrada e elimina as flags conflitantes somente no HOME do Projectivy. Registros exportáveis e troca lateral de abas foram acrescentados sem novas permissões. As políticas de RAM não foram afrouxadas sem novas medições.

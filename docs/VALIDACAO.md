@@ -23,6 +23,12 @@ Registre a versão, o código, o commit e o modelo testado. Não publique dados 
 - Se HOME repetido deixar a Amazon visível, aguarde a transição e pressione HOME mais uma vez. Registre se volta para o destino. Reproduza o glitch com um toque dentro do Projectivy e navegue sem demora.
 - Abra Registros, selecione Exportar registros (.TXT) e copie por ADB o arquivo /sdcard/Android/data/com.firehome.manager/files/FireHomeBridge-registros.txt (API 28). Alternativamente use Salvar como, se houver seletor de documentos. Confira que o arquivo tem histórico, eventos HOME/RAM e leitura de memória. Envie de forma privada após revisão; não reinicie o app antes de exportar a sessão.
 
+## Atualização interna e foco (4.0.8+)
+
+- Em Início, use Atualizar Fire Home Bridge. Confira a mensagem de versão superior ou ausência de atualização. Uma prévia oficial deve ser encontrada mesmo se não for marcada como latest no GitHub.
+- Com uma versão superior publicada, confirme o download, confira o fluxo de autorização de fontes desconhecidas, cancele o instalador e retome. A instalação deve preservar dados, seleção, histórico persistente e permissões já concedidas; verifique o estado do Guard após a substituição. Não use um APK incompatível nem desinstale para forçar atualização.
+- Em cada aba, navegue no conteúdo, suba até o primeiro controle e pressione cima: o foco deve ir à aba ativa, não a outra aba. Pressione Voltar a partir de qualquer ponto do conteúdo: a página não deve mudar e o foco deve voltar à aba ativa. Voltar novamente na barra ativa sai do gerenciador. Esquerda/direita na barra troca a página; as setas no conteúdo preservam a navegação nativa.
+
 ## Se houver falha
 
 Evite limpar dados, desinstalar ou forçar parada durante uma restauração pendente. Preserve o registro local e verifique as permissões. Uma correção distribuída deve usar a chave original e um código de versão superior. A versão anterior pode não aceitar instalação por cima da nova.

@@ -31,6 +31,7 @@ import android.util.Log;
 import android.util.DisplayMetrics;
 import android.view.FrameMetrics;
 import android.view.Gravity;
+import android.view.FocusFinder;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -87,6 +88,7 @@ public final class ManagerActivity extends Activity {
     private static final String[] PAGES = {"INÍCIO", "LAUNCHERS", "DESEMPENHO", "CONFIGURAÇÕES", "REGISTROS"};
 
     private LinearLayout pageContent;
+    private ScrollView pageScroll;
     private TextView globalStatus;
     private TextView headerSubtitle;
     private TextView homeEngineStateValue;
@@ -112,6 +114,9 @@ public final class ManagerActivity extends Activity {
     private static final int REQ_INSTALL = 4103;
     private static final int REQ_REMOVE = 4104;
     private static final int REQ_EXPORT = 4105;
+    private static final int REQ_SELF_UPDATE = 4106;
+    private boolean selfInstallerOpen;
+    private boolean selfPermissionPending;
     private boolean exportPickerOpen;
     private boolean exportInProgress;
     private InstallerCache pendingApk;
@@ -239,14 +244,20 @@ public final class ManagerActivity extends Activity {
             installerOpen = state.getBoolean("installerOpen");
             waitingForInstallPermission = state.getBoolean("installPermission");
             removingPackage = state.getString("removingPackage");
-            if (state.getBoolean("launcherPage")) currentPage = "LAUNCHERS";
+            String savedPage = state.getString("currentPage");
+            if (java.util.Arrays.asList(PAGES).contains(savedPage)) currentPage = savedPage;
+            else if (state.getBoolean("launcherPage")) currentPage = "LAUNCHERS";
             exportPickerOpen = state.getBoolean("exportPickerOpen");
+            selfInstallerOpen = state.getBoolean("selfInstallerOpen");
+            selfPermissionPending = state.getBoolean("selfPermissionPending");
             if (exportPickerOpen) currentPage = "REGISTROS";
         }
         pendingApk = InstallerCache.restore(this);
+        SelfUpdate.restore(this);
         logEvent("Gerenciador aberto (v" + APP_VERSION + ")");
         buildShell();
         showPage(currentPage);
+        if (!pageContent.isInTouchMode()) focusActiveTab();
         registerPredictiveBackCallback();
     }
 
@@ -376,6 +387,15 @@ public final class ManagerActivity extends Activity {
             if (canInstallUnknownSources()) startInstaller();
             else setGlobalNotice("Autorização pendente. Retome a instalação quando quiser.");
         }
+        if (selfInstallerOpen || selfPermissionPending) {
+            boolean permissionReturn = selfPermissionPending;
+            selfInstallerOpen = selfPermissionPending = false;
+            if (SelfUpdate.restore(this) != null) {
+                if (permissionReturn && canInstallUnknownSources() && "INÍCIO".equals(currentPage))
+                    prepareSelfInstall();
+                else setGlobalNotice("Atualização não concluída. Retome pelo botão na aba Início.");
+            }
+        }
     }
 
     @Override protected void onPause() {
@@ -388,7 +408,10 @@ public final class ManagerActivity extends Activity {
         out.putBoolean("installPermission", waitingForInstallPermission);
         out.putString("removingPackage", removingPackage);
         out.putBoolean("launcherPage", "LAUNCHERS".equals(currentPage));
+        out.putString("currentPage", currentPage);
         out.putBoolean("exportPickerOpen", exportPickerOpen);
+        out.putBoolean("selfInstallerOpen", selfInstallerOpen);
+        out.putBoolean("selfPermissionPending", selfPermissionPending);
         super.onSaveInstanceState(out);
     }
 
@@ -448,12 +471,44 @@ public final class ManagerActivity extends Activity {
         super.onDestroy();
     }
 
-    private void handleBackNavigation() {
-        if (!"INÍCIO".equals(currentPage) && !uiDetached && pageContent != null) {
-            showPage("INÍCIO");
-        } else {
-            finish();
+    private boolean inPage(View view) {
+        if (pageScroll == null) return false;
+        for (View current = view; current != null; ) {
+            if (current == pageScroll) return true;
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
         }
+        return false;
+    }
+
+    private boolean focusActiveTab() {
+        if (uiDetached || pageContent == null) return false;
+        LinearLayout active = navButtons.get(currentPage);
+        if (active == null || !active.requestFocus()) return false;
+        if (pageScroll != null) pageScroll.scrollTo(0, 0);
+        return true;
+    }
+
+    private void handleBackNavigation() {
+        LinearLayout active = navButtons.get(currentPage);
+        if (!uiDetached && active != null && !active.hasFocus() && focusActiveTab()) {
+            return; // Keep the current page; only return to its tab.
+        }
+        finish();
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                && event.getAction() == KeyEvent.ACTION_DOWN && pageScroll != null) {
+            View focused = getCurrentFocus();
+            if (inPage(focused) && !pageScroll.canScrollVertically(-1)) {
+                View next = FocusFinder.getInstance().findNextFocus(pageScroll,
+                        focused == pageScroll ? null : focused, View.FOCUS_UP);
+                boolean hasAbove = next != null && next != focused && next != pageScroll && inPage(next);
+                if (TabNavigation.returnToActive(true, true, hasAbove) && focusActiveTab()) return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override public void onBackPressed() {
@@ -469,7 +524,8 @@ public final class ManagerActivity extends Activity {
         }
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE
                 && !waitingForInstallPermission && !installerOpen && removingPackage == null
-                && !downloadInProgress && !latestCheckInProgress && !exportPickerOpen
+                && !downloadInProgress && !latestCheckInProgress && !selfInstallerOpen && !selfPermissionPending
+                && !exportPickerOpen
                 && !exportInProgress && !benchmarkRunning && !isFinishing()) {
             finish();
         }
@@ -503,6 +559,7 @@ public final class ManagerActivity extends Activity {
         navLabels.clear();
         currentCandidates.clear();
         pageContent = null;
+        pageScroll = null;
         globalStatus = null;
         headerSubtitle = null;
         homeEngineStateValue = null;
@@ -633,6 +690,7 @@ public final class ManagerActivity extends Activity {
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
+        pageScroll = scroll;
         final int scrollId = 2001;
         scroll.setId(scrollId);
         scroll.setFillViewport(true);
@@ -937,6 +995,7 @@ public final class ManagerActivity extends Activity {
 
     private void showPage(String page) {
         if (pageContent == null) { currentPage = page; return; }
+        boolean changedPage = !page.equals(currentPage);
         if (!"DESEMPENHO".equals(page)) {
             scanGeneration++;
             cleanupGeneration++;
@@ -946,6 +1005,8 @@ public final class ManagerActivity extends Activity {
         }
         if (!"INÍCIO".equals(page)) main.removeCallbacks(homeTicker);
         currentPage = page;
+        LinearLayout activeNav = navButtons.get(currentPage);
+        if (pageScroll != null && activeNav != null) pageScroll.setNextFocusUpId(activeNav.getId());
         refreshNavStyles();
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
@@ -993,6 +1054,10 @@ public final class ManagerActivity extends Activity {
         else if ("DESEMPENHO".equals(page)) showPerformance();
         else if ("CONFIGURAÇÕES".equals(page)) showSettings();
         else showHistory();
+        if (changedPage && pageScroll != null) {
+            pageScroll.scrollTo(0, 0);
+            if (!pageContent.isInTouchMode()) focusActiveTab();
+        }
         setGlobalNotice(null);
     }
 
@@ -1117,6 +1182,7 @@ public final class ManagerActivity extends Activity {
         else perfLp.leftMargin = dp(6);
         heroActions.addView(perfBtn, perfLp);
         hero.addView(heroActions);
+        addButton(hero, "Atualizar Fire Home Bridge · v" + APP_VERSION, this::checkSelfUpdate, false);
 
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -1450,7 +1516,8 @@ public final class ManagerActivity extends Activity {
 
     private boolean packageBusy() {
         if (!downloadInProgress && !latestCheckInProgress && !installerOpen
-                && !waitingForInstallPermission && removingPackage == null) return false;
+                && !waitingForInstallPermission && !selfInstallerOpen && !selfPermissionPending
+                && removingPackage == null) return false;
         setGlobalNotice("Aguarde a operação em andamento.");
         return true;
     }
@@ -1557,6 +1624,119 @@ public final class ManagerActivity extends Activity {
                     showPage("LAUNCHERS");
                 })
                 .show();
+    }
+
+    private void checkSelfUpdate() {
+        if (packageBusy() || !resumed) return;
+        SelfUpdate.Pending pending = SelfUpdate.restore(this);
+        if (pending != null) {
+            new AlertDialog.Builder(this).setTitle("Atualização " + pending.version + " baixada")
+                .setMessage("O APK está no cache privado. Retomar verifica novamente sua integridade e assinatura.")
+                .setNegativeButton("AGORA NÃO", null)
+                .setNeutralButton("DESCARTAR", (d,w) -> {
+                    SelfUpdate.discard(this);
+                    setGlobalNotice("Atualização baixada descartada.");
+                })
+                .setPositiveButton("RETOMAR", (d,w) -> prepareSelfInstall())
+                .show();
+            return;
+        }
+        latestCheckInProgress = true;
+        setGlobalNotice("Verificando versões oficiais, inclusive prévias…");
+        workerExecutor.execute(() -> {
+            try {
+                SelfUpdatePolicy.Release release = SelfUpdate.check();
+                main.post(() -> {
+                    latestCheckInProgress = false;
+                    if (!resumed || isDestroyed() || isFinishing() || !"INÍCIO".equals(currentPage)) return;
+                    if (release == null) {
+                        setGlobalNotice("Nenhuma versão superior encontrada no canal de prévias.");
+                        return;
+                    }
+                    new AlertDialog.Builder(this).setTitle("Fire Home Bridge " + release.version)
+                        .setMessage((release.preview ? "Prévia para testes" : "Versão publicada")
+                            + " · " + release.tag + "\nTamanho: " + formatBytes(release.size)
+                            + "\n\nA atualização preserva as configurações e exige confirmação do Fire OS.")
+                        .setNegativeButton("AGORA NÃO", null)
+                        .setPositiveButton("BAIXAR E INSTALAR", (d,w) -> downloadSelfUpdate(release))
+                        .show();
+                });
+            } catch (Exception failure) {
+                main.post(() -> {
+                    latestCheckInProgress = false;
+                    if (!isDestroyed()) setGlobalNotice("Falha ao consultar atualização: " + failure.getMessage());
+                });
+            }
+        });
+    }
+
+    private void downloadSelfUpdate(SelfUpdatePolicy.Release release) {
+        if (packageBusy() || !resumed) return;
+        downloadInProgress = true;
+        setGlobalNotice("Baixando e verificando Fire Home Bridge " + release.version + "…");
+        workerExecutor.execute(() -> {
+            try {
+                SelfUpdate.Pending pending = SelfUpdate.download(getApplicationContext(),release);
+                main.post(() -> selfUpdatePrepared(pending));
+            } catch (Exception failure) { packageError(failure); }
+        });
+    }
+
+    private void prepareSelfInstall() {
+        if (packageBusy() || !resumed) return;
+        downloadInProgress = true;
+        setGlobalNotice("Conferindo o APK de atualização…");
+        workerExecutor.execute(() -> {
+            try {
+                SelfUpdate.Pending pending = SelfUpdate.revalidate(getApplicationContext());
+                main.post(() -> selfUpdatePrepared(pending));
+            } catch (Exception failure) { packageError(failure); }
+        });
+    }
+
+    private void selfUpdatePrepared(SelfUpdate.Pending pending) {
+        downloadInProgress = false;
+        if (isFinishing() || isDestroyed()) return;
+        if (!resumed || !"INÍCIO".equals(currentPage)) {
+            setGlobalNotice("Atualização validada. Retome pelo botão na aba Início.");
+            return;
+        }
+        if (packageBusy()) return;
+        logEvent("Atualização oficial validada: " + pending.version);
+        if (Build.VERSION.SDK_INT >= 26 && !canInstallUnknownSources()) {
+            selfPermissionPending = true;
+            setGlobalNotice("Autorize instalar apps desconhecidos para Fire Home Bridge e retorne.");
+            try {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                        Uri.fromParts("package",getPackageName(),null)));
+                } catch (android.content.ActivityNotFoundException missing) {
+                    startActivity(new Intent(Settings.ACTION_SECURITY_SETTINGS));
+                }
+            } catch (Exception unavailable) {
+                selfPermissionPending = false;
+                setGlobalNotice("Autorize a instalação nas configurações do Fire OS e retome.");
+            }
+            return;
+        }
+        try {
+            Uri uri = Uri.parse("content://" + getPackageName() + ".apkprovider/self-update/" + Uri.encode(pending.file.getName()));
+            Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive");
+            intent.setClipData(android.content.ClipData.newRawUri("APK",uri));
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            intent.putExtra(Intent.EXTRA_RETURN_RESULT,true);
+            selfInstallerOpen = true;
+            try { startActivityForResult(intent,REQ_SELF_UPDATE); }
+            catch (android.content.ActivityNotFoundException unavailable) {
+                intent.setAction(Intent.ACTION_INSTALL_PACKAGE);
+                intent.setData(uri);
+                startActivityForResult(intent,REQ_SELF_UPDATE);
+            }
+            setGlobalNotice("Confirme a atualização no instalador do Fire OS.");
+        } catch (Exception unavailable) {
+            selfInstallerOpen = false;
+            setGlobalNotice("Instalador indisponível. Retome a atualização quando quiser.");
+        }
     }
 
     private void checkCatalogRelease(final LauncherCatalog.CatalogEntry entry) {
