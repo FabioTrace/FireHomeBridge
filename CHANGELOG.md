@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 4.0.8 · código 51 · candidata
+
+- Início: botão Atualizar Fire Home Bridge. Consulta manual às releases oficiais, incluindo prévias, compara versões numéricas e solicita confirmação antes de baixar.
+- Download HTTPS limitado; exige tamanho e SHA-256 publicados, pacote e versão exatos, código superior, API compatível e certificado original tanto no APK quanto no app instalado. O Android ainda confirma e verifica a instalação. Sem instalação silenciosa, permissões novas ou consultas periódicas.
+- Cache de atualização separado do instalador de launchers, com retomada ou descarte após cancelamento. O usuário autoriza a instalação de fontes desconhecidas, se necessário.
+- Navegação: ao subir do primeiro controle do conteúdo ou pressionar Voltar, o foco retorna à aba ativa, sem reconstruir a página. Voltar novamente na aba ativa sai do gerenciador. Páginas novas iniciam no topo; restauração mantém a aba selecionada.
+- Nenhuma alteração no motor HOME ou na política de RAM. Testes de seleção, integridade, versão, pacote, certificado e navegação; validação física da instalação e do foco pendente.
+
 ## 4.0.7 · código 50 · candidata
 
 - O estado de primeiro plano confirmado fica separado do orçamento automático do HOME. Um novo sinal válido sobre a Amazon pode iniciar uma recuperação independente, com limite de frequência e sem reiniciar a sequência por um evento atrasado. Consultas de uso só são ampliadas quando há ambiguidade ou uma tentativa pendente. O foco de entrada do launcher selecionado pode confirmar chegada quando a janela não foi notificada, sem ler conteúdo de acessibilidade.

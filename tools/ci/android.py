@@ -24,7 +24,7 @@ def tests():
                 'HomeEvidenceTest', 'ReaderSessionTest', 'RamVerificationTest',
                 'HomeTransactionTest', 'RamWorkGateTest', 'RamUsageTest',
                 'RecentAppsTest', 'HomeNavigationTest', 'InstallerPolicyTest', 'HomeRegressionTest',
-                'HomeRecoveryInputTest', 'DiagnosticJournalTest', 'TabNavigationTest'}
+                'HomeRecoveryInputTest', 'DiagnosticJournalTest', 'TabNavigationTest', 'SelfUpdatePolicyTest'}
     missing = required.difference(p.stem for p in files)
     require(not missing, f'Missing suites: {missing}')
     dest = BUILD / 'tests'
