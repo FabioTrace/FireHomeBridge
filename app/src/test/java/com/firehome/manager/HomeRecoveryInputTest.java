@@ -7,7 +7,9 @@ public final class HomeRecoveryInputTest {
     public static void main(String[] args) {
         HomeForegroundMemo memo = new HomeForegroundMemo();
         assert !memo.allowRescue(1000);
+        assert !memo.checkClock(50000, 1000);
         assert memo.record(LAUNCHER, 50000);
+        assert memo.launcherSince(49999) && !memo.launcherSince(50001);
         assert memo.record(AMAZON_HOME, 50200);
         assert !memo.record(LAUNCHER, 50199); // late UsageEvents must not hide Amazon
         assert !memo.record(UNKNOWN, 50300);
@@ -35,6 +37,10 @@ public final class HomeRecoveryInputTest {
         assert !memo.allowRescue(5000);
         assert !memo.record(AMAZON_HOME, 50600);
         assert memo.record(OTHER, 50700) && !memo.allowRescue(6000);
+        assert !memo.checkClock(51000, 2000);
+        assert memo.checkClock(41000, 3000); // backward wall clock change
+        assert memo.top() == UNKNOWN && memo.record(AMAZON_HOME, 41000);
+        assert !memo.checkClock(41100, 3100);
         memo.reset();
         assert memo.top() == UNKNOWN && memo.wall() == -1;
         System.out.println("HomeRecoveryInputTest: OK");

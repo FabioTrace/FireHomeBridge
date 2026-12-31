@@ -185,7 +185,10 @@ public final class Guard extends AccessibilityService {
                 }
                 HomeLogcatWatcher.delivered(intent, signalElapsed, now);
                 long emitted = Math.round(intent.getDoubleExtra("log_epoch", 0.0) * 1000.0);
-                if (!home.currentLog(signalElapsed, emitted, now, System.currentTimeMillis())) return;
+                if (!home.currentLog(signalElapsed, emitted, now, System.currentTimeMillis())) {
+                    log("logcat signal rejected by transaction age/choice");
+                    return;
+                }
                 log("received early logcat signal; delivery=" + (now - signalElapsed) + "ms");
                 requestHome("logcat", false, emitted);
             }
@@ -474,6 +477,7 @@ public final class Guard extends AccessibilityService {
                     clearPendingHomeTiming();
                     releaseHomeRam();
                     RamGuardian.scheduleAfterHome(this);
+                    log("navigation cancelled pending HOME verification");
                 }
             }
             return false;
@@ -526,6 +530,7 @@ public final class Guard extends AccessibilityService {
             if (Build.VERSION.SDK_INT >= 28 && event.getPackageName() != null
                     && AMAZON.equals(event.getPackageName().toString())
                     && isActiveWindowChange(event)) {
+                checkForegroundClock();
                 windowsObserved = true;
                 boolean enabled = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
                         .getBoolean(HomeLogcatWatcher.KEY_WINDOWS_CHANGED_ENABLED, false);
@@ -539,6 +544,7 @@ public final class Guard extends AccessibilityService {
             // Input focus inside the selected launcher can confirm arrival even
             // when Fire OS omits a WINDOW_STATE_CHANGED. Never read node content.
             if (!home.pending() || event.getPackageName() == null) return;
+            checkForegroundClock();
             long at = event.getEventTime();
             long age = SystemClock.uptimeMillis() - at;
             if (at < requestedUptime || at < latestActivityUptime || age < 0L || age > 1000L) return;
@@ -551,6 +557,7 @@ public final class Guard extends AccessibilityService {
             return;
         }
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
+        checkForegroundClock();
         CharSequence pkgValue = event.getPackageName();
         CharSequence clsValue = event.getClassName();
         if (pkgValue == null) return;
@@ -570,8 +577,7 @@ public final class Guard extends AccessibilityService {
             LauncherCatalog.Target actual = resolveTarget();
             if (actual != null && !pkg.equals(actual.packageName)) {
                 // Opening the backup manually is a user choice. HOME still targets the primary.
-                foreground.record(HomeTransaction.Top.OTHER, eventWall(eventAt));
-                leaveHome(null);
+                if (foreground.record(HomeTransaction.Top.OTHER, eventWall(eventAt))) leaveHome(null);
                 return;
             }
         }
@@ -598,6 +604,13 @@ public final class Guard extends AccessibilityService {
         boolean own = getPackageName().equals(pkg);
         if (own && (cls == null || !cls.contains("ManagerActivity"))) return;
         onUserWindow(pkg, cls, eventAt);
+    }
+
+    private void checkForegroundClock() {
+        if (foreground.checkClock(System.currentTimeMillis(), SystemClock.elapsedRealtime())) {
+            lastTargetWall = 0L;
+            log("wall clock changed; foreground evidence invalidated");
+        }
     }
 
     private long eventWall(long eventUptime) {
@@ -700,6 +713,7 @@ public final class Guard extends AccessibilityService {
             home.noTarget();
             return;
         }
+        checkForegroundClock();
         long now = SystemClock.elapsedRealtime();
         boolean physical = "key".equals(source);
         boolean explicit = physical || "logcat".equals(source) || "close-system-dialogs".equals(source);
@@ -722,7 +736,7 @@ public final class Guard extends AccessibilityService {
                 return;
             }
         } else if (physical && home.pending() && retryEvidence.remaining(now) == 0L
-                && foreground.top() != HomeTransaction.Top.LAUNCHER
+                && !foreground.launcherSince(home.sinceWall())
                 && (lastOutcome == Outcome.UNCERTAIN || (!keyPath && launchPolicy.delay(now) < 0L))) {
             // A genuine physical key can retry an inconclusive dispatch, but not
             // when newer launcher evidence has already confirmed arrival.
@@ -1051,22 +1065,23 @@ public final class Guard extends AccessibilityService {
     private void onUserWindow(String pkg, String cls, long eventAt) {
         if (HomeLaunchPolicy.isTransientWindowClass(cls)) return;
         if (eventAt <= requestedUptime && home.ignoreWindow(SystemClock.elapsedRealtime(), false, false)) return;
-        foreground.record(HomeTransaction.Top.OTHER, eventWall(eventAt));
-        leaveHome(pkg);
+        if (foreground.record(HomeTransaction.Top.OTHER, eventWall(eventAt))) leaveHome(pkg);
     }
 
     private void onAmazonNonHome(String cls, long eventAt) {
         if (home.ignoreWindow(SystemClock.elapsedRealtime(),
                 HomeLaunchPolicy.isTransientWindowClass(cls), true)) return;
-        foreground.record(HomeTransaction.Top.OTHER, eventWall(eventAt));
-        leaveHome(null);
+        if (foreground.record(HomeTransaction.Top.OTHER, eventWall(eventAt))) leaveHome(null);
     }
 
     private void leaveHome(String pkg) {
         boolean changed = targetFront || home.busy();
         if (home.pending()) lastOutcome = Outcome.OTHER;
         home.leave(SystemClock.elapsedRealtime(), System.currentTimeMillis());
-        if (changed) endNavigation();
+        if (changed) {
+            endNavigation();
+            log("left HOME for " + (pkg == null ? "other system activity" : pkg));
+        }
         if (pkg != null && !getPackageName().equals(pkg)) RamGuardian.recordForegroundApp(this, pkg);
     }
 
