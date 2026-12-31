@@ -35,10 +35,7 @@ public final class Keeper extends Service {
     private static volatile boolean paused;
 
     static boolean isMasterEnabled(Context context) {
-        if (context == null) return true;
-        return context.getApplicationContext()
-                .getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, Context.MODE_PRIVATE)
-                .getBoolean("master_enabled", true);
+        return BridgeState.homeEnabled(context);
     }
 
     static void pause() { paused = true; }

@@ -7,9 +7,16 @@ final class RamWorkGate {
     private long running = -1L;
     private long verifyUntil;
     private boolean navigating;
+    private boolean paused;
     private boolean scheduled;
     private boolean deferred;
     private int cancelled, busy, duringHome;
+
+    synchronized void setPaused(boolean active) {
+        if (paused == active) return;
+        paused = active;
+        invalidate();
+    }
 
     synchronized void navigationChanged(boolean active) {
         navigating = active;
@@ -24,7 +31,7 @@ final class RamWorkGate {
     }
 
     synchronized long reserve(long now) {
-        if (navigating) {
+        if (paused || navigating) {
             duringHome++;
             return -1L;
         }
@@ -78,13 +85,13 @@ final class RamWorkGate {
     synchronized long release(long ticket) {
         if (ticket != running || running < 0L) return -1L;
         running = -1L;
-        return deferred && !navigating && !scheduled ? generation : -1L;
+        return deferred && !paused && !navigating && !scheduled ? generation : -1L;
     }
 
-    synchronized long snapshot() { return navigating ? -1L : generation; }
+    synchronized long snapshot() { return paused || navigating ? -1L : generation; }
 
     synchronized boolean current(long ticket) {
-        return !navigating && generation == ticket;
+        return !paused && !navigating && generation == ticket;
     }
 
     synchronized String summary() {

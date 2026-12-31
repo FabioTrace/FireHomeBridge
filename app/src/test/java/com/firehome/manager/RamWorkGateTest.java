@@ -89,6 +89,22 @@ public final class RamWorkGateTest {
         assert !RamVerification.unchanged(Collections.singleton(31), Collections.singleton(32));
         assert !RamVerification.unchanged(Collections.emptySet(), Collections.emptySet());
         assert !RamVerification.unchanged(Collections.singleton(31), Collections.emptySet());
+        RamWorkGate pause = new RamWorkGate();
+        long queued = pause.reserve(100);
+        assert queued >= 0;
+        pause.setPaused(true);
+        assert !pause.current(queued) && !pause.beginAuto(queued);
+        assert pause.reserve(500) < 0 && pause.snapshot() < 0;
+        assert pause.beginManual(queued, 500) < 0;
+        pause.navigationChanged(false);
+        assert pause.reserve(600) < 0;
+        pause.setPaused(false);
+        long fresh = pause.reserve(700);
+        assert fresh >= 0 && fresh != queued && pause.beginAuto(fresh);
+        pause.setPaused(true);
+        assert !pause.current(fresh) && pause.release(fresh) == -1;
+        pause.setPaused(false);
+        assert pause.reserve(800) >= 0;
         System.out.println("RamWorkGateTest: OK");
     }
 }

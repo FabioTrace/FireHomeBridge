@@ -32,7 +32,7 @@ final class AlarmTuning {
     }
 
     static synchronized boolean engage(Context context) {
-        if (context == null || Build.VERSION.SDK_INT != 28) return false;
+        if (context == null || Build.VERSION.SDK_INT != 28 || !BridgeState.homeEnabled(context)) return false;
         try {
             if (!Guard.isConnected()) return false;
             if (context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
