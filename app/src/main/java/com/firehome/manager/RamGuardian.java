@@ -494,8 +494,10 @@ final class RamGuardian {
                             && result != Reason.USAGE && result != Reason.CANCELLED) {
                         lastEvaluateElapsedMs = SystemClock.elapsedRealtime();
                     }
-                    DECISIONS.record(trigger, current || result == Reason.SENT
-                            ? result : Reason.CANCELLED);
+                    Reason decision = current || result == Reason.SENT ? result : Reason.CANCELLED;
+                    DECISIONS.record(trigger, decision);
+                    DiagnosticJournal.record(System.currentTimeMillis(), SystemClock.elapsedRealtime(),
+                            "RAM", trigger + " | " + decision.label);
                 } catch (RuntimeException unavailable) {
                     DECISIONS.record(trigger, Reason.UNAVAILABLE);
                     Log.w(ProductIdentity.LOG_TAG, "Falha na avaliação de memória", unavailable);
@@ -947,6 +949,7 @@ final class RamGuardian {
         appendHistory(app, "Limpeza automática: " + summary
                 + (protectedLastApp != null ? " • preservado: " + protectedLastApp : ""));
         Log.i(ProductIdentity.LOG_TAG, "ramGuardian: " + summary);
+        DiagnosticJournal.record(System.currentTimeMillis(), SystemClock.elapsedRealtime(), "RAM", summary);
     }
 
     private static final Object HISTORY_LOCK = new Object();

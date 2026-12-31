@@ -31,6 +31,7 @@ import android.util.Log;
 import android.util.DisplayMetrics;
 import android.view.FrameMetrics;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
 import android.widget.Button;
@@ -110,6 +111,9 @@ public final class ManagerActivity extends Activity {
     private boolean latestCheckInProgress;
     private static final int REQ_INSTALL = 4103;
     private static final int REQ_REMOVE = 4104;
+    private static final int REQ_EXPORT = 4105;
+    private boolean exportPickerOpen;
+    private boolean exportInProgress;
     private InstallerCache pendingApk;
     private String removingPackage;
     private boolean installerOpen;
@@ -236,6 +240,8 @@ public final class ManagerActivity extends Activity {
             waitingForInstallPermission = state.getBoolean("installPermission");
             removingPackage = state.getString("removingPackage");
             if (state.getBoolean("launcherPage")) currentPage = "LAUNCHERS";
+            exportPickerOpen = state.getBoolean("exportPickerOpen");
+            if (exportPickerOpen) currentPage = "REGISTROS";
         }
         pendingApk = InstallerCache.restore(this);
         logEvent("Gerenciador aberto (v" + APP_VERSION + ")");
@@ -382,6 +388,7 @@ public final class ManagerActivity extends Activity {
         out.putBoolean("installPermission", waitingForInstallPermission);
         out.putString("removingPackage", removingPackage);
         out.putBoolean("launcherPage", "LAUNCHERS".equals(currentPage));
+        out.putBoolean("exportPickerOpen", exportPickerOpen);
         super.onSaveInstanceState(out);
     }
 
@@ -462,13 +469,20 @@ public final class ManagerActivity extends Activity {
         }
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE
                 && !waitingForInstallPermission && !installerOpen && removingPackage == null
-                && !downloadInProgress && !latestCheckInProgress && !benchmarkRunning && !isFinishing()) {
+                && !downloadInProgress && !latestCheckInProgress && !exportPickerOpen
+                && !exportInProgress && !benchmarkRunning && !isFinishing()) {
             finish();
         }
     }
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_EXPORT) {
+            exportPickerOpen = false;
+            if (resultCode == RESULT_OK && data != null && data.getData() != null)
+                exportDiagnostics(data.getData());
+            return;
+        }
         if (requestCode == REQ_PICK_APK && resultCode == RESULT_OK && data != null && data.getData() != null) {
             importExternalApkFromUri(data.getData());
         }
@@ -753,7 +767,24 @@ public final class ManagerActivity extends Activity {
         navLabels.put(page, label);
         applyNavStyle(page, false);
         item.setOnFocusChangeListener((v, focused) -> applyNavStyle(page, focused));
-        item.setOnClickListener(v -> showPage(page));
+        item.setOnClickListener(v -> { if (!page.equals(currentPage)) showPage(page); });
+        item.setOnKeyListener((view, code, event) -> {
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            // Only the tab strip handles these keys. The content, dialogs and
+            // text fields keep their native focus and directional behavior.
+            if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                int index = java.util.Arrays.asList(PAGES).indexOf(page);
+                int next = TabNavigation.next(index, PAGES.length,
+                        code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                if (next >= 0) {
+                    String destination = PAGES[next];
+                    LinearLayout tab = navButtons.get(destination);
+                    if (tab != null && tab.requestFocus() && !destination.equals(currentPage))
+                        showPage(destination);
+                }
+            }
+            return true;
+        });
         return item;
     }
 
@@ -1752,7 +1783,13 @@ public final class ManagerActivity extends Activity {
         addButton(render, "Iniciar teste de 20s", this::startBenchmark, false);
 
         startPerformanceMonitor();
-        scanBackgroundProcesses();
+        // Passing through this tab with the remote must not queue a full scan
+        // for a page that is no longer visible.
+        final int initialGeneration = scanGeneration;
+        main.postDelayed(() -> {
+            if (initialGeneration == scanGeneration && "DESEMPENHO".equals(currentPage)
+                    && !uiDetached && !isFinishing() && resumed) scanBackgroundProcesses();
+        }, 250L);
     }
 
     private long frameDeadlineNs(FrameMetrics metrics) {
@@ -2909,6 +2946,10 @@ public final class ManagerActivity extends Activity {
     private void showHistory() {
         LinearLayout logs = card();
         addCardHeader(logs, "Auditoria", "Histórico local de ações");
+        addButton(logs, "Exportar registros (.TXT)", () -> exportDiagnostics(null), true);
+        addButton(logs, "Salvar registros como…", this::chooseDiagnosticDestination, false);
+        logs.addView(text("Inclui HOME, RAM, estado do app e nomes de pacotes. Sem envio automático. Os eventos detalhados pertencem à sessão atual.", 12, MUTED, false));
+        addDivider(logs);
         String raw = history.getString("events", "[]");
         try {
             JSONArray events = new JSONArray(raw);
@@ -2931,10 +2972,78 @@ public final class ManagerActivity extends Activity {
                 .setNegativeButton("CANCELAR", (dialog, which) -> dialog.dismiss())
                 .setPositiveButton("LIMPAR", (dialog, which) -> {
                     history.edit().putString("events", "[]").apply();
+                    DiagnosticJournal.clear();
                     logEvent("Histórico reiniciado");
                     showPage("REGISTROS");
                 })
                 .show(), false);
+    }
+
+    private void chooseDiagnosticDestination() {
+        if (exportInProgress || exportPickerOpen) return;
+        Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT)
+                .addCategory(Intent.CATEGORY_OPENABLE).setType("text/plain")
+                .putExtra(Intent.EXTRA_TITLE, DiagnosticExport.FILE_NAME);
+        try {
+            exportPickerOpen = true;
+            startActivityForResult(save, REQ_EXPORT);
+        } catch (RuntimeException unavailable) {
+            exportPickerOpen = false;
+            exportDiagnostics(null); // Fire OS may omit a document picker.
+        }
+    }
+
+    private void exportDiagnostics(Uri uri) {
+        if (exportInProgress) return;
+        exportInProgress = true;
+        final Context app = getApplicationContext();
+        SharedPreferences controls = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE);
+        LauncherCatalog.Target target = LauncherController.getActiveTarget(this);
+        StringBuilder report = new StringBuilder();
+        report.append(ProductIdentity.NAME).append(" ").append(APP_VERSION)
+                .append(" (").append(ProductIdentity.VERSION_CODE).append(")\n")
+                .append("export_wall_ms=").append(System.currentTimeMillis()).append('\n')
+                .append("model=").append(Build.MODEL).append(" | api=").append(Build.VERSION.SDK_INT)
+                .append(" | firmware=").append(Build.DISPLAY).append('\n')
+                .append("target=").append(target.packageName).append(" | version=").append(packageVersion(target.packageName)).append('\n')
+                .append("engine=").append(homeEngineState()).append('\n')
+                .append("reader=").append(watcherState(controls)).append('\n')
+                .append("reader_details=").append(HomeLogcatWatcher.diagnostics()).append('\n')
+                .append("usage=").append(usageAccessSummary()).append('\n')
+                .append("alarm=").append(alarmState()).append('\n')
+                .append("override=").append(overrideContentionSummary()).append('\n')
+                .append("last_home=").append(Guard.lastHomeOutcome()).append('\n')
+                .append("home_details=").append(Guard.homeDiagnostics()).append('\n')
+                .append("latency=").append(homeLatencySummary()).append(" | mean=").append(homeAverageSummary()).append('\n')
+                .append("auto_ram=").append(autoCleanupStatus(true)).append('\n')
+                .append("recent=").append(RamGuardian.recentDisplay(this)).append('\n')
+                .append("last_ram=").append(RamGuardian.getLastAutoActionSummary(this)).append('\n')
+                .append("ram_decisions=").append(RamGuardian.decisionSummary()).append('\n')
+                .append("ram_follow_up=").append(RamGuardian.followUpSummary()).append('\n')
+                .append("benchmark=").append(history.getString("last_benchmark", "Nenhum")).append('\n')
+                .append("\n=== HISTÓRICO LOCAL ===\n");
+        try {
+            JSONArray events = new JSONArray(history.getString("events", "[]"));
+            for (int i = 0; i < events.length(); i++) {
+                JSONObject item = events.getJSONObject(i);
+                report.append(item.optString("time")).append(" | ").append(item.optString("message")).append('\n');
+            }
+        } catch (Exception unavailable) { report.append("Histórico indisponível.\n"); }
+        report.append("\n=== EVENTOS HOME/RAM DA SESSÃO (epoch ms | elapsed ms) ===\n")
+                .append(DiagnosticJournal.snapshot());
+        final String snapshot = report.toString();
+        setGlobalNotice("Exportando registros…");
+        Thread writer = new Thread(() -> {
+            String result;
+            try { result = "Registros exportados: " + DiagnosticExport.write(app, uri, snapshot); }
+            catch (Exception unavailable) { result = "Não foi possível exportar. Confira o armazenamento ou use Salvar como."; }
+            final String message = result;
+            main.post(() -> {
+                exportInProgress = false;
+                if (!isDestroyed() && !isFinishing()) setGlobalNotice(message);
+            });
+        }, "fhb-diagnostic-export");
+        writer.start();
     }
 
     private String safe(String value) { return value == null || value.trim().isEmpty() ? "—" : value; }

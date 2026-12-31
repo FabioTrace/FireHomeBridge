@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 4.0.7 · código 50 · candidata
+
+- O estado de primeiro plano confirmado fica separado do orçamento automático do HOME. Um novo sinal válido sobre a Amazon pode iniciar uma recuperação independente, com limite de frequência e sem reiniciar a sequência por um evento atrasado. Consultas de uso só são ampliadas quando há ambiguidade ou uma tentativa pendente. O foco de entrada do launcher selecionado pode confirmar chegada quando a janela não foi notificada, sem ler conteúdo de acessibilidade.
+- O caminho HOME do Projectivy não solicita mais CLEAR_TOP nem RESET_TASK_IF_NEEDED. Mantidos o acionamento rápido na API 28, a abertura manual e o comportamento anterior de outros launchers. A preservação real da posição depende também do Projectivy e precisa de validação física.
+- Registros: exportação TXT local em diretório específico do app e opção Salvar como. Inclui histórico, buffer limitado de decisões HOME/RAM, estado, versão, latência e amostra de memória solicitada pelo usuário. Nenhum upload automático, nenhuma nova permissão; nomes de pacotes podem aparecer.
+- Setas esquerda/direita na barra de abas mudam a página sem OK; os controles dentro do conteúdo mantêm seu comportamento. A análise de Desempenho é adiada brevemente para evitar iniciar varreduras ao atravessar a barra.
+- Mantidas a assinatura, o pacote e a política de proteção dos três apps recentes da 4.0.6. Novas suítes cobrem retomada explícita, evidências atrasadas, limites do buffer e navegação lateral.
+
 ## 4.0.6 · código 49 · candidata (validação pendente)
 
 - O HOME mantém uma única transação ativa, inclusive com toques repetidos. Uma nova tentativa exige evidência atual da Amazon, sem reiniciar a sequência por sinais secundários atrasados. A verificação passiva não reabre o launcher.

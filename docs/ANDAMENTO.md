@@ -1,5 +1,11 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.7 · código 50
+
+A validação física da 4.0.6 relatou persistência do glitch e permanência na Amazon após HOME repetido. A candidata separa estado de primeiro plano e recuperação explícita, permite confirmar a chegada por foco de entrada e elimina as flags conflitantes somente no HOME do Projectivy. Registros exportáveis e troca lateral de abas foram acrescentados sem novas permissões. As políticas de RAM não foram afrouxadas sem novas medições.
+
+Após reproduzir a falha, abra Registros e selecione Exportar registros (.TXT). O arquivo fica no diretório externo específico do aplicativo, sem upload automático; em API 28 pode ser copiado via ADB de /sdcard/Android/data/com.firehome.manager/files/FireHomeBridge-registros.txt. A opção Salvar como usa o seletor de documentos quando disponível. O histórico persistente é separado do buffer detalhado da sessão; exporte antes de reiniciar. Não publique arquivos de diagnóstico sem revisar os nomes de pacotes e o histórico.
+
 ## Candidata 4.0.6 · código 49
 
 Revisão de estabilidade baseada na prévia 4.0.5. Não alterar o pacote, a chave, as permissões, os limites de RAM calibrados nem a primeira tentativa rápida da API 28. Prioridades: HOME repetido sem retorno à Amazon, ausência de reaberturas e rollback involuntário, memória disponível sustentada, três apps recentes protegidos e operações de launchers consistentes.
