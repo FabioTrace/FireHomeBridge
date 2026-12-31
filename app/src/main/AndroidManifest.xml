@@ -54,7 +54,7 @@
             android:name=".ManagerActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@style/BridgeTheme"
+            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:screenOrientation="unspecified"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <intent-filter>
@@ -89,6 +89,10 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <receiver
+            android:name=".SelfUpdateReceiver"
+            android:exported="false" />
 
         <provider
             android:name=".ApkProvider"

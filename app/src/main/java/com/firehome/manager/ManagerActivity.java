@@ -75,19 +75,17 @@ public final class ManagerActivity extends Activity {
     private static final int REQ_PICK_APK = 4102;
     private static final String APP_VERSION = ProductIdentity.VERSION;
 
-    private static final int BG = 0xFF101418;
-    private static final int PANEL = 0xFF1B2228;
-    private static final int PANEL_ALT = 0xFF273138;
-    private static final int PANEL_FOCUS = 0xFF8CE8D2;
-    private static final int BORDER = 0xFF35434B;
-    private static final int ACCENT = 0xFF8CE8D2;
-    private static final int TEXT = 0xFFF4F7F8;
-    private static final int MUTED = 0xFFB4C0C8;
-    private static final int OK = 0xFF8CE8D2;
-    private static final int WARN = 0xFFFFCF87;
-    private static final int CRIT = 0xFFFFA3A0;
-    private static final int INK = 0xFF102823;
-    private static final int PRIMARY_BG = 0xFF284A43;
+    private static final int BG = 0xFF070C14;
+    private static final int PANEL = 0xFF0F1826;
+    private static final int PANEL_ALT = 0xFF162336;
+    private static final int PANEL_FOCUS = 0xFF1A3550;
+    private static final int BORDER = 0xFF21324B;
+    private static final int ACCENT = 0xFF38BDF8;
+    private static final int TEXT = 0xFFF8FAFC;
+    private static final int MUTED = 0xFF9FB2C9;
+    private static final int OK = 0xFF34D399;
+    private static final int WARN = 0xFFFBBF24;
+    private static final int CRIT = 0xFFF87171;
 
     private static final String[] PAGES = {"INÍCIO", "LAUNCHERS", "DESEMPENHO", "CONFIGURAÇÕES", "REGISTROS"};
 
@@ -99,6 +97,7 @@ public final class ManagerActivity extends Activity {
     private Button selfUpdateButton;
     private boolean selfCheckRunning;
     private boolean manualUpdateRequested;
+    private boolean alternateSelfInstaller;
     private TextView homeEngineStateValue;
     private static final String SYSTEM_REVISION = "observed_system_revision";
     private boolean revisionChanged;
@@ -143,6 +142,8 @@ public final class ManagerActivity extends Activity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workerExecutor = Executors.newSingleThreadExecutor();
+    // A slow GitHub lookup must not queue ahead of local RAM diagnostics.
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private SharedPreferences history;
 
     private final Map<String, LinearLayout> navButtons = new HashMap<>();
@@ -259,6 +260,7 @@ public final class ManagerActivity extends Activity {
             exportPickerOpen = state.getBoolean("exportPickerOpen");
             selfInstallerOpen = state.getBoolean("selfInstallerOpen");
             selfPermissionPending = state.getBoolean("selfPermissionPending");
+            alternateSelfInstaller = state.getBoolean("alternateSelfInstaller");
             if (exportPickerOpen) currentPage = "REGISTROS";
         }
         pendingApk = InstallerCache.restore(this);
@@ -382,6 +384,7 @@ public final class ManagerActivity extends Activity {
             Guard.refreshAlarmTuning();
         }
         resumed = true;
+        SelfUpdateSession.attach(this);
         boolean returned = installerOpen;
         boolean permission = waitingForInstallPermission;
         installerOpen = waitingForInstallPermission = false;
@@ -390,7 +393,6 @@ public final class ManagerActivity extends Activity {
         refreshDynamicStatus();
         if ("INÍCIO".equals(currentPage)) scheduleHomeRefresh();
         refreshUpdateNotice();
-        maybeCheckUpdate(false);
         if ("DESEMPENHO".equals(currentPage)) startPerformanceMonitor();
         else if ("LAUNCHERS".equals(currentPage)) showPage("LAUNCHERS");
         if (notice != null) setGlobalNotice(notice);
@@ -407,9 +409,12 @@ public final class ManagerActivity extends Activity {
                 else setGlobalNotice("Atualização não concluída. Retome pelo botão na aba Início.");
             }
         }
+        onSelfUpdateSessionChanged();
+        if (!SelfUpdateSession.active(this)) maybeCheckUpdate(false);
     }
 
     @Override protected void onPause() {
+        SelfUpdateSession.detach(this);
         resumed = false;
         super.onPause();
     }
@@ -423,6 +428,7 @@ public final class ManagerActivity extends Activity {
         out.putBoolean("exportPickerOpen", exportPickerOpen);
         out.putBoolean("selfInstallerOpen", selfInstallerOpen);
         out.putBoolean("selfPermissionPending", selfPermissionPending);
+        out.putBoolean("alternateSelfInstaller", alternateSelfInstaller);
         super.onSaveInstanceState(out);
     }
 
@@ -479,6 +485,7 @@ public final class ManagerActivity extends Activity {
         stopPerformanceMonitor();
         main.removeCallbacksAndMessages(null);
         workerExecutor.shutdownNow();
+        updateExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -610,6 +617,7 @@ public final class ManagerActivity extends Activity {
         pageScroll = null;
         globalStatus = null;
         headerSubtitle = null;
+        headerVersion = null;
         selfUpdateButton = null;
         homeEngineStateValue = null;
         readerValue = null;
@@ -722,20 +730,17 @@ public final class ManagerActivity extends Activity {
 
         LinearLayout titleWrap = new LinearLayout(this);
         titleWrap.setOrientation(LinearLayout.VERTICAL);
-        TextView brand = text(ProductIdentity.NAME, portrait ? 18 : 23, TEXT, true);
+        TextView brand = text(ProductIdentity.NAME, portrait ? 17 : 21, TEXT, true);
         // Let the header title wrap on narrow TV resolutions instead of clipping.
         titleWrap.addView(brand);
         LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
-        headerSubtitle = text("HOME · " + active.label, 11, MUTED, false);
+        headerSubtitle = text("Launchers · HOME · desempenho · Alvo: " + active.label, 11, MUTED, false);
         headerSubtitle.setSingleLine(false);
         titleWrap.addView(headerSubtitle);
         header.addView(titleWrap, new LinearLayout.LayoutParams(0, -2, 1));
 
-        headerVersion = text("v" + APP_VERSION, 11, MUTED, true);
+        headerVersion = text(safe(Build.MODEL) + " · v" + APP_VERSION, 11, ACCENT, true);
         headerVersion.setSingleLine(false);
-        headerVersion.setGravity(Gravity.CENTER);
-        headerVersion.setPadding(dp(12),dp(8),dp(12),dp(8));
-        headerVersion.setBackground(panelDrawable(PANEL_ALT, BORDER, 0, 20));
         LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(-2, -2);
         verLp.leftMargin = dp(8);
         header.addView(headerVersion, verLp);
@@ -746,8 +751,6 @@ public final class ManagerActivity extends Activity {
         final int scrollId = 2001;
         scroll.setId(scrollId);
         scroll.setFillViewport(true);
-        scroll.setClipToPadding(false);
-        scroll.setVerticalScrollBarEnabled(false);
 
         final int[] navIds = { 1001, 1002, 1003, 1004, 1005 };
         LinearLayout navWrapper = new LinearLayout(this);
@@ -792,8 +795,6 @@ public final class ManagerActivity extends Activity {
                 navWrapper.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
         }
-        navWrapper.setPadding(dp(4), dp(4), dp(4), dp(4));
-        navWrapper.setBackground(panelDrawable(PANEL, BORDER, 0, 18));
         root.addView(navWrapper, navWrapLp);
 
         pageContent = new LinearLayout(this);
@@ -827,8 +828,7 @@ public final class ManagerActivity extends Activity {
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
-        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
-        t.setLineSpacing(dp(1),1.0f);
+        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         t.setGravity(Gravity.CENTER_VERTICAL);
         return t;
     }
@@ -909,12 +909,14 @@ public final class ManagerActivity extends Activity {
         TextView label = navLabels.get(page);
         if (item == null || icon == null || label == null) return;
         boolean active = page.equals(currentPage);
-        int bg = focused ? PANEL_FOCUS : (active ? PRIMARY_BG : PANEL);
-        item.setBackground(panelDrawable(bg, ACCENT, 0, 14));
-        int iconTint = focused ? INK : (active ? ACCENT : MUTED);
+        int bg = focused ? PANEL_FOCUS : (active ? 0xFF15304A : PANEL_ALT);
+        int stroke = focused ? ACCENT : (active ? 0xFF2F7CA6 : BORDER);
+        int strokeWidth = focused ? 3 : (active ? 2 : 1);
+        item.setBackground(panelDrawable(bg, stroke, strokeWidth, 12));
+        int iconTint = focused ? TEXT : (active ? ACCENT : MUTED);
         Drawable d = resolveVectorIcon(iconNameForPage(page), fallbackIconForPage(page), iconTint);
         if (d != null) icon.setImageDrawable(d);
-        label.setTextColor(focused ? INK : active ? TEXT : MUTED);
+        label.setTextColor(focused || active ? TEXT : MUTED);
     }
 
     private void refreshNavStyles() {
@@ -940,9 +942,7 @@ public final class ManagerActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setTextColor(TEXT);
-        b.setTextSize(compact ? 12 : 14);
-        b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
-        b.setLetterSpacing(0);
+        b.setTextSize(compact ? 11 : 13);
         b.setAllCaps(false);
         b.setSingleLine(false);
         b.setGravity(Gravity.CENTER);
@@ -965,18 +965,17 @@ public final class ManagerActivity extends Activity {
 
     private void styleActionButton(Button b, boolean focused) {
         boolean primary = Boolean.TRUE.equals(b.getTag());
-        int bg = focused ? PANEL_FOCUS : (primary ? PRIMARY_BG : PANEL_ALT);
-        b.setBackground(panelDrawable(bg, ACCENT, 0, 14));
-        b.setTextColor(focused ? INK : TEXT);
-        for (Drawable icon : b.getCompoundDrawables())
-            if (icon != null) icon.setColorFilter(focused ? INK : ACCENT, PorterDuff.Mode.SRC_IN);
+        int bg = focused ? PANEL_FOCUS : (primary ? 0xFF124666 : PANEL_ALT);
+        int stroke = focused ? ACCENT : (primary ? 0xFF2D88B8 : BORDER);
+        int strokeWidth = focused ? 3 : (primary ? 2 : 1);
+        b.setBackground(panelDrawable(bg, stroke, strokeWidth, 12));
     }
 
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
-        c.setBackground(panelDrawable(PANEL, BORDER, 0, 20));
+        c.setBackground(panelDrawable(PANEL, BORDER, 1, 14));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(12);
         pageContent.addView(c, lp);
@@ -985,7 +984,7 @@ public final class ManagerActivity extends Activity {
 
     private void addDivider(LinearLayout box) {
         View v = new View(this);
-        v.setBackgroundColor(BORDER);
+        v.setBackgroundColor(0xFF1E2E46);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
         lp.topMargin = dp(12);
         lp.bottomMargin = dp(10);
@@ -1005,8 +1004,8 @@ public final class ManagerActivity extends Activity {
             valLp.topMargin = dp(2);
             row.addView(v, valLp);
         } else {
-            row.addView(l, new LinearLayout.LayoutParams(0, -2, 0.46f));
-            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 0.54f);
+            row.addView(l, new LinearLayout.LayoutParams(dp(190), -2));
+            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 1);
             valLp.leftMargin = dp(8);
             row.addView(v, valLp);
         }
@@ -1029,8 +1028,8 @@ public final class ManagerActivity extends Activity {
             valLp.topMargin = dp(2);
             row.addView(value, valLp);
         } else {
-            row.addView(l, new LinearLayout.LayoutParams(0, -2, 0.46f));
-            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 0.54f);
+            row.addView(l, new LinearLayout.LayoutParams(dp(205), -2));
+            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 1);
             valLp.leftMargin = dp(8);
             row.addView(value, valLp);
         }
@@ -1068,7 +1067,7 @@ public final class ManagerActivity extends Activity {
         refreshNavStyles();
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
-            headerSubtitle.setText("HOME · " + active.label);
+            headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
         }
         selfUpdateButton = null;
         homeEngineStateValue = null;
@@ -1129,7 +1128,7 @@ public final class ManagerActivity extends Activity {
         if (alarmStateValue != null) alarmStateValue.setText(alarmState());
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
-            headerSubtitle.setText("HOME · " + active.label);
+            headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
         }
         if ("INÍCIO".equals(currentPage)) {
             if (homeEngineStateValue != null) homeEngineStateValue.setText(homeEngineState());
@@ -1149,19 +1148,17 @@ public final class ManagerActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
-        c.setBackground(panelDrawable(PANEL, BORDER, 0, 20));
+        c.setBackground(panelDrawable(PANEL, BORDER, 1, 14));
         return c;
     }
 
     private void addCardHeader(LinearLayout box, String kicker, String title) {
-        TextView t = text(title, 17, TEXT, true);
-        box.addView(t, new LinearLayout.LayoutParams(-1, -2));
-        if (!title.equalsIgnoreCase(kicker) && !title.toLowerCase(Locale.ROOT).contains(kicker.toLowerCase(Locale.ROOT))) {
-            TextView k = text(kicker, 11, MUTED, false);
-            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-            lp.topMargin = dp(2);
-            box.addView(k, lp);
-        }
+        TextView k = text(kicker.toUpperCase(Locale.US), 10, ACCENT, true);
+        box.addView(k);
+        TextView t = text(title, 15, TEXT, true);
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+        lp.topMargin = dp(2);
+        box.addView(t, lp);
     }
 
     private void toggleGlobalPause() {
@@ -1191,7 +1188,7 @@ public final class ManagerActivity extends Activity {
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
 
         LinearLayout hero = card();
-        TextView headline = text(resolved == null ? "Tela inicial da Amazon" : resolved.label, portrait ? 22 : 26, TEXT, true);
+        TextView headline = text(resolved == null ? "Tela inicial da Amazon" : resolved.label, portraitTitleSize(), TEXT, true);
         hero.addView(headline);
         TextView desc = text(
                 BridgeState.isPaused(this) ? "Bridge pausado" : (BridgeState.homeEnabled(this) ? "Launcher HOME" : "HOME desativado"),
@@ -1246,17 +1243,28 @@ public final class ManagerActivity extends Activity {
         if (!portrait) openLp.rightMargin = dp(6);
         heroActions.addView(openBtn, openLp);
 
-        Button pauseButton = actionButton(BridgeState.isPaused(this) ? "Retomar Bridge" : "Pausar Bridge", false);
-        pauseButton.setTag(Boolean.TRUE);
-        styleActionButton(pauseButton,false);
-        pauseButton.setId(3001);
-        pauseButton.setOnClickListener(v -> toggleGlobalPause());
-        LinearLayout.LayoutParams pauseLp = portrait ? new LinearLayout.LayoutParams(-1, -2)
+        Button launchersBtn = actionButton("Trocar launcher", false);
+        launchersBtn.setOnClickListener(v -> showPage("LAUNCHERS"));
+        LinearLayout.LayoutParams lLp = portrait
+                ? new LinearLayout.LayoutParams(-1, -2)
                 : new LinearLayout.LayoutParams(0, -2, 1);
-        if (portrait) pauseLp.topMargin = dp(8); else pauseLp.leftMargin = dp(6);
-        heroActions.addView(pauseButton, pauseLp);
+        if (portrait) lLp.topMargin = dp(8);
+        else { lLp.leftMargin = dp(4); lLp.rightMargin = dp(4); }
+        heroActions.addView(launchersBtn, lLp);
+
+        Button perfBtn = actionButton("Gerenciar RAM", false);
+        perfBtn.setOnClickListener(v -> showPage("DESEMPENHO"));
+        LinearLayout.LayoutParams perfLp = portrait
+                ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1);
+        if (portrait) perfLp.topMargin = dp(8);
+        else perfLp.leftMargin = dp(6);
+        heroActions.addView(perfBtn, perfLp);
         hero.addView(heroActions);
-        selfUpdateButton = addButton(hero, "Verificar atualização", this::checkSelfUpdate, false);
+        Button pauseButton = addButton(hero, BridgeState.isPaused(this) ? "Retomar Bridge" : "Pausar Bridge",
+                this::toggleGlobalPause, true);
+        pauseButton.setId(3001);
+        selfUpdateButton = addButton(hero, "Verificar atualização · v" + APP_VERSION, this::checkSelfUpdate, false);
         refreshUpdateNotice();
 
         LinearLayout grid = new LinearLayout(this);
@@ -1402,7 +1410,7 @@ public final class ManagerActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(14), dp(12), dp(14), dp(12));
-        row.setBackground(panelDrawable(isActive ? PRIMARY_BG : PANEL_ALT, ACCENT, isActive ? 1 : 0, 16));
+        row.setBackground(panelDrawable(isActive ? 0xFF11263B : PANEL_ALT, isActive ? ACCENT : BORDER, isActive ? 2 : 1, 12));
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
         rowLp.topMargin = dp(10);
         parent.addView(row, rowLp);
@@ -1595,7 +1603,7 @@ public final class ManagerActivity extends Activity {
     private boolean packageBusy() {
         if (!downloadInProgress && !latestCheckInProgress && !installerOpen
                 && !waitingForInstallPermission && !selfInstallerOpen && !selfPermissionPending
-                && removingPackage == null) return false;
+                && removingPackage == null && !SelfUpdateSession.active(this)) return false;
         setGlobalNotice("Aguarde a operação em andamento.");
         return true;
     }
@@ -1637,7 +1645,10 @@ public final class ManagerActivity extends Activity {
     private void packageError(Exception failure) {
         main.post(() -> {
             downloadInProgress = false;
-            if (!isDestroyed()) setGlobalNotice("Falha ao preparar APK: " + failure.getMessage());
+            if (!isDestroyed()) {
+                logEvent("Falha ao preparar APK: " + failure.getMessage());
+                setGlobalNotice("Falha ao preparar APK. Consulte Registros.");
+            }
         });
     }
 
@@ -1705,17 +1716,33 @@ public final class ManagerActivity extends Activity {
     }
 
     private void checkSelfUpdate() {
-        if (packageBusy() || !resumed) return;
+        if (!resumed) return;
+        if (SelfUpdateSession.active(this)) {
+            if (presentSelfConfirmation()) return;
+            new AlertDialog.Builder(this).setTitle("Instalação em andamento")
+                .setMessage("Se a confirmação não estiver aberta, cancele para tentar de novo.")
+                .setNegativeButton("VOLTAR",null)
+                .setPositiveButton("CANCELAR INSTALAÇÃO",(d,w) -> {
+                    try {
+                        SelfUpdateSession.cancel(this);
+                        setGlobalNotice("Instalação cancelada. APK preservado.");
+                    } catch (Exception failure) { setGlobalNotice(failure.getMessage()); }
+                }).show();
+            return;
+        }
+        if (packageBusy()) return;
         SelfUpdate.Pending pending = SelfUpdate.restore(this);
         if (pending != null) {
             new AlertDialog.Builder(this).setTitle("Atualização " + pending.version + " baixada")
-                .setMessage("Atualização pronta. Retome ou descarte.")
+                .setMessage("APK verificado. Escolha como instalar.")
                 .setNegativeButton("AGORA NÃO", null)
-                .setNeutralButton("DESCARTAR", (d,w) -> {
-                    SelfUpdate.discard(this);
-                    setGlobalNotice("Atualização baixada descartada.");
-                })
-                .setPositiveButton("RETOMAR", (d,w) -> prepareSelfInstall())
+                .setNeutralButton("OPÇÕES", (d,w) -> new AlertDialog.Builder(this)
+                    .setTitle("Opções de atualização")
+                    .setItems(new String[]{"Instalador alternativo","Descartar APK"},(dialog,which) -> {
+                        if (which==0) { alternateSelfInstaller=true; prepareSelfInstall(); }
+                        else { SelfUpdate.discard(this); setGlobalNotice("APK descartado."); }
+                    }).show())
+                .setPositiveButton("RETOMAR", (d,w) -> { alternateSelfInstaller=false; prepareSelfInstall(); })
                 .show();
             return;
         }
@@ -1730,12 +1757,11 @@ public final class ManagerActivity extends Activity {
     private void refreshUpdateNotice() {
         SelfUpdatePolicy.Release release = UpdateNotice.cached(this);
         if (headerVersion != null) {
-            headerVersion.setText(release == null ? "v" + APP_VERSION : "Nova versão · " + release.version);
-            headerVersion.setTextColor(release == null ? MUTED : ACCENT);
-            headerVersion.setBackground(panelDrawable(release == null ? PANEL_ALT : PRIMARY_BG,BORDER,0,20));
+            headerVersion.setText(release == null ? safe(Build.MODEL) + " · v" + APP_VERSION : "Nova versão · " + release.version);
+            headerVersion.setTextColor(ACCENT);
         }
         if (selfUpdateButton != null) {
-            selfUpdateButton.setText(release == null ? (selfCheckRunning ? "Verificando atualização…" : "Verificar atualização")
+            selfUpdateButton.setText(release == null ? (selfCheckRunning ? "Verificando atualização…" : "Verificar atualização · v" + APP_VERSION)
                     : "Atualizar para " + release.version + (release.preview ? " · prévia" : ""));
             selfUpdateButton.setTag(release != null);
             styleActionButton(selfUpdateButton,selfUpdateButton.hasFocus());
@@ -1746,12 +1772,14 @@ public final class ManagerActivity extends Activity {
         if (!resumed || isFinishing() || isDestroyed()) return;
         if (manual) manualUpdateRequested = true;
         if (selfCheckRunning) return;
-        if (!manual && (!UpdateNotice.due(this,System.currentTimeMillis()) || downloadInProgress || latestCheckInProgress)) return;
+        if (!manual && (BridgeState.isPaused(this) || !UpdateNotice.due(this,System.currentTimeMillis())
+                || downloadInProgress || latestCheckInProgress || selfInstallerOpen || selfPermissionPending
+                || SelfUpdateSession.active(this))) return;
         selfCheckRunning = true;
         UpdateNotice.started(this,System.currentTimeMillis());
         refreshUpdateNotice();
         if (manual) setGlobalNotice("Verificando atualização…");
-        workerExecutor.execute(() -> {
+        updateExecutor.execute(() -> {
             SelfUpdatePolicy.Release found=null;
             String error=null;
             try {
@@ -1787,6 +1815,7 @@ public final class ManagerActivity extends Activity {
 
     private void downloadSelfUpdate(SelfUpdatePolicy.Release release) {
         if (packageBusy() || !resumed) return;
+        alternateSelfInstaller=false;
         downloadInProgress = true;
         setGlobalNotice("Baixando e verificando Fire Home Bridge " + release.version + "…");
         workerExecutor.execute(() -> {
@@ -1834,6 +1863,29 @@ public final class ManagerActivity extends Activity {
             }
             return;
         }
+        if (!alternateSelfInstaller) {
+            downloadInProgress=true;
+            setGlobalNotice("Preparando instalação…");
+            updateExecutor.execute(() -> {
+                try {
+                    SelfUpdateSession.stage(getApplicationContext(),pending);
+                    main.post(() -> {
+                        downloadInProgress=false;
+                        if (!isDestroyed() && !isFinishing()) onSelfUpdateSessionChanged();
+                    });
+                } catch (Exception failure) {
+                    main.post(() -> {
+                        downloadInProgress=false;
+                        if (!isDestroyed() && !isFinishing()) {
+                            logEvent("Sessão de atualização: " + failure.getMessage());
+                            setGlobalNotice("Não foi possível preparar a instalação. Use Opções para tentar outro instalador.");
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        alternateSelfInstaller=false;
         try {
             Uri uri = Uri.parse("content://" + getPackageName() + ".apkprovider/self-update/" + Uri.encode(pending.file.getName()));
             Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive");
@@ -1851,6 +1903,33 @@ public final class ManagerActivity extends Activity {
         } catch (Exception unavailable) {
             selfInstallerOpen = false;
             setGlobalNotice("Instalador indisponível. Retome a atualização quando quiser.");
+        }
+    }
+
+    private boolean presentSelfConfirmation() {
+        if (!resumed || isFinishing() || isDestroyed() || !"INÍCIO".equals(currentPage)) return false;
+        Intent confirmation=SelfUpdateSession.takeConfirmation(this);
+        if (confirmation==null) return false;
+        try {
+            startActivity(confirmation);
+            return true;
+        } catch (RuntimeException unavailable) {
+            logEvent("Confirmação de atualização indisponível.");
+            setGlobalNotice("Cancele e tente o instalador alternativo.");
+            return true;
+        }
+    }
+
+    void onSelfUpdateSessionChanged() {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        String result=SelfUpdateSession.takeResult(this);
+        if (result!=null) {
+            logEvent(result);
+            setGlobalNotice(result);
+        } else if (presentSelfConfirmation()) {
+            setGlobalNotice("Confirme a atualização no Fire OS.");
+        } else if (SelfUpdateSession.active(this)) {
+            setGlobalNotice("Instalação pendente. Confira em Início.");
         }
     }
 

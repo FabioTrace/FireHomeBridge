@@ -42,6 +42,14 @@ Registre a versão, o código, o commit e o modelo testado. Não publique dados 
 - Verificar foco e legibilidade em tela de TV, navegação das cinco abas e diálogos. Testar instalação de um launcher leve (por exemplo Luncher) e preservar o alvo HOME até seleção explícita. Não ativar a substituição HOME interna de outro launcher junto ao Bridge. Não confundir minSdk compatível com teste físico.
 - Referências de catálogo: CVasilakis/luncher, namillis/GlassLauncherTV, endafk/tv-launcher, margantcovka/androidtv-launcher, leanbitlab-org/LtvLauncher, meddouribadis/arclauncher. Download oficial direto; versões e tamanhos variam.
 
+## Consolidação 4.0.11+
+
+- Confirme instalação sobre a versão anterior sem perda de dados e permissões. Verifique a aba Início, aviso de atualização, foco, voltar, pausa e retomada. Durante pausa não deve ocorrer consulta automática de versão.
+- Compare HOME isolado, repetido e nova pressão após Amazon permanecer visível; navegue e selecione sem atraso. Observe a posição do Projectivy, animação e reaberturas. Exportar registros da sessão antes de reiniciar.
+- Compare RAM disponível e retomada dos três apps mais recentes com as condições das versões anteriores; o Android pode encerrar apps independentemente do Bridge.
+- Quando houver versão superior oficial, confirme atualização interna; teste cancelamento/retomada e opção de instalador alternativo. Não ignore divergência de hash ou certificado. A sessão deve registrar o resultado do sistema. A primeira instalação da correção pode exigir ADB.
+- Verifique o catálogo e a instalação/remoção de launcher secundário, preservando seleção e permissões.
+
 ## Se houver falha
 
 Evite limpar dados, desinstalar ou forçar parada durante uma restauração pendente. Preserve o registro local e verifique as permissões. Uma correção distribuída deve usar a chave original e um código de versão superior. A versão anterior pode não aceitar instalação por cima da nova.

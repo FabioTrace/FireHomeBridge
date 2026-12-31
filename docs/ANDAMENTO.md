@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.11 · código 54
+
+Consolidação dos requisitos das 4.0.0–4.0.10. A 4.0.4 abriu o Projectivy diretamente após habilitar acessibilidade; rollback persistiu. A 4.0.6 também apresentou HOME repetido parando na Amazon; a 4.0.7 acrescentou mudanças de flags, token, foco e consulta de uso, posteriormente relatadas como regressão. A candidata restaura os componentes de abertura da 4.0.6 sem descartar a confirmação de primeiro plano ordenada. A 4.0.10 não alterou HOME/RAM; restaurado o visual da 4.0.9, preservando aviso de atualização e catálogo. A falha real de atualização ainda não foi isolada no aparelho; preservada a validação de certificado e acrescentada sessão de instalação com resultado explícito e alternativa de instalação. Não há confirmação física de eliminação do glitch ou de ganho de RAM.
+
 ## Candidata 4.0.10 · código 53
 
 Falha de atualização relatada na 4.0.8 para 4.0.9. APKs anteriores conferidos com o certificado original; a origem exata no aparelho não foi registrada. Nova leitura do certificado usa a API moderna, fallback legado e verificação criptográfica de todos os arquivos assinados v1 se ambas omitirem metadados. Não desativar a assinatura. A primeira instalação da correção pode exigir ADB. Atualizações futuras são anunciadas em primeiro plano sem tarefas recorrentes. Interface e catálogo revisados; HOME/RAM inalterados.

@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 4.0.11 · código 54 · candidata
+
+- HOME: restaura as flags da atividade, o token de alarme e os eventos de acessibilidade da 4.0.6; elimina consultas de uso na chegada de sinais antecipados e confirmações por foco. Mantém rejeição de eventos atrasados e recuperação independente quando existe um novo sinal válido sobre a Amazon. Sem promessa de eliminar o rollback sem validação no aparelho.
+- Interface: recupera tema, ícone, banner, cores, tipografia, atalhos e disposição da 4.0.9. Preserva correção de foco, retorno à aba ativa, pausa persistente, textos concisos, aviso de atualização e catálogo ampliado.
+- Atualizador: mantém SHA-256, código superior, pacote e certificado original, com leitura de assinatura compatível da 4.0.10. Transfere o APK validado para uma sessão do PackageInstaller com confirmação do usuário; registra resultados e permite cancelar/repetir, ou usar o instalador alternativo. Consulta em primeiro plano separada das tarefas locais; sem consulta automática durante pausa.
+- RAM: mantém integralmente a política de limpeza, a proteção dos três apps recentes e o cancelamento de operações durante a pausa. Exportação de diagnósticos preservada.
+
 ## 4.0.10 · código 53 · candidata
 
 - Atualizador: leitura separada dos certificados, compatibilidade GET_SIGNATURES no Fire OS 7 e verificação independente v1 quando o sistema omite os dados. O certificado original e SHA-256 continuam obrigatórios. Divergências não são aceitas.

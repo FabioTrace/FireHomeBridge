@@ -325,16 +325,9 @@ final class LauncherController {
                 | Intent.FLAG_ACTIVITY_NO_ANIMATION);
     }
 
-    // Projectivy should be brought forward without clearing activities above
-    // it or asking Android to reset its task. Other launchers retain their
-    // previously tested launch contract and manual launches are unchanged.
+    // Same task contract for HOME and manual launch as in 4.0.6.
     static Intent buildHomeLaunchIntent(Context context, LauncherCatalog.Target target) {
-        Intent intent = buildLaunchIntent(context, target);
-        if (target != null && LauncherCatalog.DEFAULT_PACKAGE.equals(target.packageName)) {
-            intent.setFlags(intent.getFlags() & ~(Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED));
-        }
-        return intent;
+        return buildLaunchIntent(context, target);
     }
 
     /** Checks if any enabled Accessibility Service belongs to the active target or another launcher. */

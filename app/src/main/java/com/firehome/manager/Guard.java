@@ -576,22 +576,6 @@ public final class Guard extends AccessibilityService {
             }
             return;
         }
-        if (type == AccessibilityEvent.TYPE_VIEW_FOCUSED) {
-            // Input focus inside the selected launcher can confirm arrival even
-            // when Fire OS omits a WINDOW_STATE_CHANGED. Never read node content.
-            if (!home.pending() || event.getPackageName() == null) return;
-            checkForegroundClock();
-            long at = event.getEventTime();
-            long age = SystemClock.uptimeMillis() - at;
-            if (at < requestedUptime || at < latestActivityUptime || age < 0L || age > 1000L) return;
-            String pkg = event.getPackageName().toString();
-            LauncherCatalog.Target target = resolveTarget();
-            if (target == null || !pkg.equals(target.packageName)) return;
-            if (!foreground.record(HomeTransaction.Top.LAUNCHER, eventWall(at))) return;
-            latestActivityUptime = Math.max(latestActivityUptime, at);
-            onTargetLauncherVisible("input-focus", destination(pkg));
-            return;
-        }
         if (type != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return;
         checkForegroundClock();
         CharSequence pkgValue = event.getPackageName();
@@ -668,7 +652,7 @@ public final class Guard extends AccessibilityService {
         if (home.overdue(now)) expireRequest();
         if (!requiresUsage && !home.pending() && !targetFront && !home.checking()
                 && !home.trailingWindow(now)) {
-            foreground.record(HomeTransaction.Top.AMAZON_HOME, eventWall(eventAt));
+            if (!foreground.record(HomeTransaction.Top.AMAZON_HOME, eventWall(eventAt))) return;
             requestHome("window", false);
             return;
         }
@@ -727,22 +711,6 @@ public final class Guard extends AccessibilityService {
         requestHome(source, availabilityChecked, System.currentTimeMillis());
     }
 
-    // The short UsageEvents window of an old transaction is not sufficient
-    // when Amazon has remained on screen for several seconds. Query only for
-    // ambiguous/user rescue paths and preserve newer accessibility evidence.
-    private void refreshForegroundForInput() {
-        String[] observed = topForeground(15_000L, Math.max(0L, foreground.wall() - 250L));
-        HomeTransaction.Top top = observeTop(observed);
-        if (!foreground.record(top, lastForegroundEvidenceWall)) return;
-        if (top == HomeTransaction.Top.LAUNCHER) {
-            if (home.pending() && lastForegroundEvidenceWall >= home.sinceWall())
-                onTargetLauncherVisible("input-verify", destination(observed[0]));
-            else if (!home.pending()) targetFront = true;
-        } else if (top == HomeTransaction.Top.AMAZON_HOME || !home.pending()) {
-            targetFront = false;
-        }
-    }
-
     private void requestHome(String source, boolean availabilityChecked, long signalWall) {
         if (paused || !masterEnabled() || launchPolicy == null) return;
         if (!availabilityChecked && !targetAvailable()) {
@@ -752,31 +720,19 @@ public final class Guard extends AccessibilityService {
         checkForegroundClock();
         long now = SystemClock.elapsedRealtime();
         boolean physical = "key".equals(source);
-        boolean explicit = physical || "logcat".equals(source) || "close-system-dialogs".equals(source);
         if (home.overdue(now)) expireRequest();
-        if (explicit && (targetFront || foreground.amazon()
-                || (home.pending() && retryEvidence.remaining(now) == 0L))) {
-            refreshForegroundForInput();
-            now = SystemClock.elapsedRealtime();
-        }
-        if (explicit && foreground.amazon()) {
-            boolean newInput = !home.pending() || retryEvidence.newInput(signalWall, now,
-                    System.currentTimeMillis());
-            if (newInput && foreground.allowRescue(now)) {
-                if (home.busy()) interruptHome();
-                targetFront = false;
-                foreground.rescue(now);
-                log("new HOME on confirmed Amazon; independent user recovery via " + source);
-            } else if (!home.pending()) {
-                log("HOME on Amazon coalesced by user recovery interval: " + source);
-                return;
-            }
-        } else if (physical && home.pending() && retryEvidence.remaining(now) == 0L
-                && !foreground.launcherSince(home.sinceWall())
-                && (lastOutcome == Outcome.UNCERTAIN || (!keyPath && launchPolicy.delay(now) < 0L))) {
-            // A genuine physical key can retry an inconclusive dispatch, but not
-            // when newer launcher evidence has already confirmed arrival.
+        // No UsageEvents query or focus event on the early dispatch path. A
+        // confirmed Amazon foreground and a fresh, timestamped press may
+        // replace a stalled transaction, independently of automatic retries.
+        // Close-system-dialogs has no reliable original event timestamp.
+        boolean stamped = physical || "logcat".equals(source);
+        boolean stalled = lastOutcome == Outcome.UNCERTAIN
+                || (!keyPath && launchPolicy.delay(now) < 0L);
+        if (home.pending() && HomeInputRecovery.replace(stamped, physical,
+                foreground.amazon(), foreground.launcherSince(home.sinceWall()), stalled,
+                retryEvidence.newInput(signalWall, now, System.currentTimeMillis()))) {
             interruptHome();
+            log("fresh HOME replaced stalled transaction: " + source);
         }
         HomeRequestGate.SignalKind kind = "settle".equals(source) ? HomeRequestGate.SignalKind.RECOVERY
                 : "confirmed-window".equals(source) ? HomeRequestGate.SignalKind.CONFIRMED_WINDOW
@@ -1021,9 +977,8 @@ public final class Guard extends AccessibilityService {
 
     private static PendingIntent launch(Context context, LauncherCatalog.Target target) {
         Intent intent = LauncherController.buildHomeLaunchIntent(context, target);
-        // The cached token may predate an app update and carry the former flags.
-        // Recreate it only on cache miss; warmup still avoids work on first HOME.
-        int flags = PendingIntent.FLAG_CANCEL_CURRENT;
+        // Restore the 4.0.6 token contract. Cached alarm identity is stable.
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT;
         if (Build.VERSION.SDK_INT >= 23) flags |= PendingIntent.FLAG_IMMUTABLE;
         ActivityOptions options = ActivityOptions.makeCustomAnimation(context, 0, 0);
         if (Build.VERSION.SDK_INT >= 35) {
