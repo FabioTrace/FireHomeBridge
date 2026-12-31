@@ -6,5 +6,5 @@
   "archive_sha256": "4050415e5ea84b0f1007003146d685c1f02bf31a8742e36845e7e27b39470f02",
   "apk_sha256": "8a64ed55b1f47e634c7eeb6e55453d64e1a77db93083fa94065a60620a13a8fa",
   "installer_sha256": "c4a081cc16fedcc468d97a2fdb5be407435249a721cb37a30c23a48143078ed7",
-  "publish": true
+  "publish": false
 }
