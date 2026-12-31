@@ -29,6 +29,12 @@ Registre a versão, o código, o commit e o modelo testado. Não publique dados 
 - Com uma versão superior publicada, confirme o download, confira o fluxo de autorização de fontes desconhecidas, cancele o instalador e retome. A instalação deve preservar dados, seleção, histórico persistente e permissões já concedidas; verifique o estado do Guard após a substituição. Não use um APK incompatível nem desinstale para forçar atualização.
 - Em cada aba, navegue no conteúdo, suba até o primeiro controle e pressione cima: o foco deve ir à aba ativa, não a outra aba. Pressione Voltar a partir de qualquer ponto do conteúdo: a página não deve mudar e o foco deve voltar à aba ativa. Voltar novamente na barra ativa sai do gerenciador. Esquerda/direita na barra troca a página; as setas no conteúdo preservam a navegação nativa.
 
+## Foco e pausa geral (4.0.9+)
+
+- Em cada aba, pressione esquerda/direita repetidamente nas extremidades de linhas simples e múltiplas. O foco deve ficar no controle quando não houver vizinho lateral. A barra não deve circular entre as extremidades. Cima no topo e Voltar devem focar a aba ativa.
+- Pause no Início. Confirme HOME nativo, leitor parado, limpeza suspensa e ausência de novas tentativas. Feche e reabra o gerenciador; o estado deve persistir. Retome e confirme que somente os recursos configurados anteriormente foram reativados. Preserve permissões e histórico.
+- Compare o resultado com a 4.0.8 usando as mesmas condições. O atualizador e a exportação devem continuar disponíveis durante a pausa.
+
 ## Se houver falha
 
 Evite limpar dados, desinstalar ou forçar parada durante uma restauração pendente. Preserve o registro local e verifique as permissões. Uma correção distribuída deve usar a chave original e um código de versão superior. A versão anterior pode não aceitar instalação por cima da nova.
