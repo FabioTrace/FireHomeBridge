@@ -34,7 +34,7 @@ final class HomeLogcatWatcher {
     private HomeLogcatWatcher() { }
 
     static void start(Context context, boolean restart) {
-        if (context == null) return;
+        if (context == null || !BridgeState.homeEnabled(context)) return;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         synchronized (SESSION) {
             if (SESSION.running() && !restart) return;

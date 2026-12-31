@@ -1,5 +1,12 @@
 # Histórico de versões
 
+## 4.0.9 · código 52 · candidata
+
+- Navegação lateral restrita à linha do conteúdo; nas extremidades o foco permanece no controle. Abas não circulam entre Início e Registros.
+- Pausar/Retomar Bridge no Início. A pausa é persistente e suspende HOME, leitor, alarmes pendentes, limpeza manual/automática e atualização periódica das métricas. Preferências individuais, dados e permissões são preservados. Instalação de atualizações e exportação por solicitação continuam disponíveis.
+- Rótulos e mensagens revisados em todas as abas. Detalhes técnicos mantidos em Configurações e Registros.
+- Sem mudança na estratégia de redirecionamento HOME ou na política de RAM quando ativo. Testes de limites de foco e cancelamento de trabalho de RAM; validação no aparelho pendente.
+
 ## 4.0.8 · código 51 · candidata
 
 - Início: botão Atualizar Fire Home Bridge. Consulta manual às releases oficiais, incluindo prévias, compara versões numéricas e solicita confirmação antes de baixar.

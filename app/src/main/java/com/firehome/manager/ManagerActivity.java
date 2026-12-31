@@ -12,6 +12,7 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
+import android.graphics.Rect;
 import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PorterDuff;
@@ -210,7 +211,7 @@ public final class ManagerActivity extends Activity {
 
     private final Runnable homeTicker = new Runnable() {
         @Override public void run() {
-            if (uiDetached || !"INÍCIO".equals(currentPage) || isFinishing()) return;
+            if (uiDetached || !"INÍCIO".equals(currentPage) || isFinishing() || BridgeState.isPaused(ManagerActivity.this)) return;
             refreshDynamicStatus();
             main.postDelayed(this, 3000L);
         }
@@ -236,6 +237,7 @@ public final class ManagerActivity extends Activity {
         super.onCreate(state);
         applyImmersiveUi();
         history = getSharedPreferences("manager_history", MODE_PRIVATE);
+        RamGuardian.syncPause(this);
         SharedPreferences controls = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE);
         String baseline = controls.getString(SYSTEM_REVISION, null);
         if (baseline == null) controls.edit().putString(SYSTEM_REVISION, systemRevision()).apply();
@@ -361,8 +363,8 @@ public final class ManagerActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
-        boolean masterEnabled = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
-                .getBoolean("master_enabled", true);
+        RamGuardian.syncPause(this);
+        boolean masterEnabled = BridgeState.homeEnabled(this);
         if (Build.VERSION.SDK_INT < 28) {
             if (masterEnabled && RamGuardian.hasUsageAccess(this)) Keeper.start(this);
             else Keeper.stop(this);
@@ -497,11 +499,39 @@ public final class ManagerActivity extends Activity {
         finish();
     }
 
+    private View horizontalTarget(View focused, int direction) {
+        if (pageScroll == null || focused == pageScroll || !inPage(focused)) return null;
+        Rect from = new Rect(), to = new Rect();
+        focused.getDrawingRect(from);
+        pageScroll.offsetDescendantRectToMyCoords(focused, from);
+        View best = null;
+        long score = Long.MAX_VALUE;
+        for (View candidate : pageScroll.getFocusables(direction < 0 ? View.FOCUS_LEFT : View.FOCUS_RIGHT)) {
+            if (candidate == focused || candidate == pageScroll || candidate == pageContent
+                    || !candidate.isEnabled() || !candidate.isShown() || !inPage(candidate)) continue;
+            candidate.getDrawingRect(to);
+            pageScroll.offsetDescendantRectToMyCoords(candidate, to);
+            long next = TabNavigation.horizontalScore(from.left, from.top, from.right, from.bottom,
+                    to.left, to.top, to.right, to.bottom, direction);
+            if (next < score) { score = next; best = candidate; }
+        }
+        return best;
+    }
+
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
-        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
-                && event.getAction() == KeyEvent.ACTION_DOWN && pageScroll != null) {
-            View focused = getCurrentFocus();
-            if (inPage(focused) && !pageScroll.canScrollVertically(-1)) {
+        int code = event.getKeyCode();
+        View focused = getCurrentFocus();
+        if (inPage(focused)) {
+            if (code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT) {
+                // Consume both edges; native focus search must never escape into tabs.
+                if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                    View next = horizontalTarget(focused, code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
+                    if (next != null) next.requestFocus();
+                }
+                return true;
+            }
+            if (code == KeyEvent.KEYCODE_DPAD_UP && event.getAction() == KeyEvent.ACTION_DOWN
+                    && !pageScroll.canScrollVertically(-1)) {
                 View next = FocusFinder.getInstance().findNextFocus(pageScroll,
                         focused == pageScroll ? null : focused, View.FOCUS_UP);
                 boolean hasAbove = next != null && next != focused && next != pageScroll && inPage(next);
@@ -709,8 +739,8 @@ public final class ManagerActivity extends Activity {
             for (int i = 0; i < PAGES.length; i++) {
                 LinearLayout item = navItem(PAGES[i], false);
                 item.setId(navIds[i]);
-                item.setNextFocusLeftId(navIds[(i - 1 + PAGES.length) % PAGES.length]);
-                item.setNextFocusRightId(navIds[(i + 1) % PAGES.length]);
+                item.setNextFocusLeftId(navIds[Math.max(0, i - 1)]);
+                item.setNextFocusRightId(navIds[Math.min(PAGES.length - 1, i + 1)]);
                 item.setNextFocusDownId(scrollId);
                 LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
                 lp.setMargins(dp(4), 0, dp(4), 0);
@@ -727,8 +757,8 @@ public final class ManagerActivity extends Activity {
                     int idx = indices[c];
                     LinearLayout item = navItem(PAGES[idx], true);
                     item.setId(navIds[idx]);
-                    item.setNextFocusLeftId(navIds[(idx - 1 + PAGES.length) % PAGES.length]);
-                    item.setNextFocusRightId(navIds[(idx + 1) % PAGES.length]);
+                    item.setNextFocusLeftId(navIds[Math.max(0, idx - 1)]);
+                    item.setNextFocusRightId(navIds[Math.min(PAGES.length - 1, idx + 1)]);
                     item.setNextFocusUpId(r == 0 ? navIds[4] : navIds[r == 1 ? idx - 2 : 2]);
                     item.setNextFocusDownId(r == 2 ? scrollId : navIds[Math.min(4, idx + 2)]);
                     LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(0, -2, 1);
@@ -1102,6 +1132,26 @@ public final class ManagerActivity extends Activity {
         box.addView(t, lp);
     }
 
+    private void toggleGlobalPause() {
+        boolean next = !BridgeState.isPaused(this);
+        if (!BridgeState.setPaused(this, next)) {
+            setGlobalNotice("Não foi possível salvar o estado.");
+            return;
+        }
+        RamGuardian.syncPause(this);
+        scanGeneration++;
+        cleanupGeneration++;
+        main.removeCallbacks(homeTicker);
+        stopPerformanceMonitor();
+        Guard.syncMasterState(this);
+        logEvent(next ? "Bridge pausado" : "Bridge retomado");
+        showPage(currentPage);
+        View button = findViewById(3001);
+        if (button != null) button.requestFocus();
+        else focusActiveTab();
+        setGlobalNotice(next ? "Pausado. HOME e limpeza de RAM suspensos." : "Bridge retomado.");
+    }
+
     private void showHome() {
         boolean portrait = isPortrait();
         LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
@@ -1109,10 +1159,10 @@ public final class ManagerActivity extends Activity {
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
 
         LinearLayout hero = card();
-        TextView headline = text((resolved == null ? "Tela Amazon" : resolved.label) + " no botão HOME", portraitTitleSize(), TEXT, true);
+        TextView headline = text(resolved == null ? "Tela inicial da Amazon" : resolved.label, portraitTitleSize(), TEXT, true);
         hero.addView(headline);
         TextView desc = text(
-                "Motor HOME com sinais antecipados por READ_LOGS e Acessibilidade. O flash da Amazon ainda depende de validação em cada Fire OS. Guardião de RAM calibrado para Fire TV.",
+                BridgeState.isPaused(this) ? "Bridge pausado" : (BridgeState.homeEnabled(this) ? "Launcher HOME" : "HOME desativado"),
                 13, MUTED, false);
         LinearLayout.LayoutParams dLp = new LinearLayout.LayoutParams(-1, -2);
         dLp.topMargin = dp(4);
@@ -1121,7 +1171,7 @@ public final class ManagerActivity extends Activity {
 
         if (resolved == null) {
             TextView warnBox = text(
-                    "Launcher alvo não encontrado neste Fire TV (" + active.packageName + "). Instale ou selecione outro launcher na aba Launchers; enquanto isso, a tela inicial da Amazon permanece acessível sem loops.",
+                    "Launcher não instalado. Selecione outro na aba Launchers.",
                     12, WARN, true);
             warnBox.setPadding(dp(12), dp(10), dp(12), dp(10));
             warnBox.setBackground(panelDrawable(0xFF261D12, WARN, 1, 10));
@@ -1130,7 +1180,7 @@ public final class ManagerActivity extends Activity {
             hero.addView(warnBox, wLp);
         } else if (!resolved.packageName.equals(active.packageName)) {
             TextView warnBox = text(
-                    "Fallback ativo: " + active.label + " ausente; o botão HOME está usando automaticamente " + resolved.label + ".",
+                    "Usando launcher alternativo: " + resolved.label + ".",
                     12, WARN, true);
             warnBox.setPadding(dp(12), dp(10), dp(12), dp(10));
             warnBox.setBackground(panelDrawable(0xFF261D12, WARN, 1, 10));
@@ -1141,7 +1191,7 @@ public final class ManagerActivity extends Activity {
 
         if (Guard.hasCompetingAccessibilityOverride(this)) {
             TextView warnBox = text(
-                    "Guard e " + active.label + " aparecem na Acessibilidade. Se os dois controlam HOME, desative a substituição interna do launcher.",
+                    "Dois serviços podem controlar HOME. Confira a substituição interna do launcher.",
                     12, WARN, true);
             warnBox.setPadding(dp(12), dp(10), dp(12), dp(10));
             warnBox.setBackground(panelDrawable(0xFF261D12, WARN, 1, 10));
@@ -1164,7 +1214,7 @@ public final class ManagerActivity extends Activity {
         if (!portrait) openLp.rightMargin = dp(6);
         heroActions.addView(openBtn, openLp);
 
-        Button launchersBtn = actionButton("Trocar Launcher", false);
+        Button launchersBtn = actionButton("Trocar launcher", false);
         launchersBtn.setOnClickListener(v -> showPage("LAUNCHERS"));
         LinearLayout.LayoutParams lLp = portrait
                 ? new LinearLayout.LayoutParams(-1, -2)
@@ -1182,42 +1232,45 @@ public final class ManagerActivity extends Activity {
         else perfLp.leftMargin = dp(6);
         heroActions.addView(perfBtn, perfLp);
         hero.addView(heroActions);
-        addButton(hero, "Atualizar Fire Home Bridge · v" + APP_VERSION, this::checkSelfUpdate, false);
+        Button pauseButton = addButton(hero, BridgeState.isPaused(this) ? "Retomar Bridge" : "Pausar Bridge",
+                this::toggleGlobalPause, true);
+        pauseButton.setId(3001);
+        addButton(hero, "Verificar atualização · v" + APP_VERSION, this::checkSelfUpdate, false);
 
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
 
         LinearLayout memory = detachedCard();
-        addCardHeader(memory, "Proteção calibrada", "Memória do Fire TV");
+        addCardHeader(memory, "Memória", "RAM do dispositivo");
         homeRamBar = new RamBarView(this);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(16));
         barLp.topMargin = dp(10);
         barLp.bottomMargin = dp(6);
         memory.addView(homeRamBar, barLp);
         homeRamValue = addLine(memory, "RAM disponível / total", "Lendo…");
-        homeFloorValue = addLine(memory, "Piso calibrado / limite", "Lendo…");
+        homeFloorValue = addLine(memory, "Meta / limite do sistema", "Lendo…");
         updateHomeMemory();
         addLine(memory, "Memória do aplicativo", ownMemorySummary());
-        homeAutoCleanupValue = addLine(memory, "Guardião 2º plano", autoCleanupStatus(false));
+        homeAutoCleanupValue = addLine(memory, "Limpeza automática", autoCleanupStatus(false));
         addLine(memory, "Protegidos · mais recente primeiro", RamGuardian.recentDisplay(this));
 
         LinearLayout device = detachedCard();
-        addCardHeader(device, "Motor HOME", "Detecção, encaminhamento e recuperação");
+        addCardHeader(device, "Motor HOME", "Estado do HOME");
         SharedPreferences homeControls = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE);
         addLine(device, "Launcher disponível", resolved == null ? "Tela Amazon" : resolved.label + " (" + packageVersion(resolved.packageName) + ")");
         addLine(device, "Launcher de recuperação", fallback == null ? "Não definido (usa tela Amazon)" : fallback.label);
         addLine(device, "Aparelho / Mecanismo", safe(Build.MODEL) + " · " + mechanismName());
-        homeEngineStateValue = addLine(device, "Estado do motor HOME", homeEngineState());
-        readerValue = addLine(device, "Sinal READ_LOGS", watcherState(homeControls));
+        homeEngineStateValue = addLine(device, "Estado", homeEngineState());
+        readerValue = addLine(device, "Detector antecipado", watcherState(homeControls));
         if (Build.VERSION.SDK_INT >= 28) {
-            outcomeValue = addLine(device, "Última solicitação HOME", Guard.lastHomeOutcome());
+            outcomeValue = addLine(device, "Último HOME", Guard.lastHomeOutcome());
         }
-        homeLatencyValue = addLine(device, "Última janela medida", homeLatencySummary());
-        addLine(device, "Aceleração HOME", AlarmTuning.describe(this));
+        homeLatencyValue = addLine(device, "Latência", homeLatencySummary());
+        addLine(device, "Aceleração", AlarmTuning.describe(this));
         if (revisionChanged) addLine(device, "Sistema atualizado", "Confira HOME e permissões em Configurações");
-        homeOverrideValue = addLine(device, "Possível disputa por HOME", overrideContentionSummary());
+        homeOverrideValue = addLine(device, "Conflito de HOME", overrideContentionSummary());
         addDivider(device);
-        addButton(device, "Gerenciar Launchers & APKs", () -> showPage("LAUNCHERS"), false);
+        addButton(device, "Gerenciar launchers", () -> showPage("LAUNCHERS"), false);
 
         if (portrait) {
             LinearLayout.LayoutParams mLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1239,7 +1292,7 @@ public final class ManagerActivity extends Activity {
 
     private void scheduleHomeRefresh() {
         main.removeCallbacks(homeTicker);
-        main.postDelayed(homeTicker, 3000L);
+        if (!BridgeState.isPaused(this)) main.postDelayed(homeTicker, 3000L);
     }
 
     private int portraitTitleSize() {
@@ -1252,7 +1305,7 @@ public final class ManagerActivity extends Activity {
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
 
         LinearLayout summary = card();
-        addCardHeader(summary, "Gerenciador Universal", "Alvo HOME e Recuperação");
+        addCardHeader(summary, "Launcher", "Destino do HOME");
         LauncherCatalog.Target effective = LauncherController.resolveActiveOrFallback(this);
         addLine(summary, "Destino disponível", effective == null ? "Tela Amazon" : effective.label);
         addLine(summary, "Launcher preferido", active.label + " · " + active.packageName);
@@ -1260,7 +1313,7 @@ public final class ManagerActivity extends Activity {
         addLine(summary, "Launcher de recuperação", fallback == null ? "Nenhum (abre Amazon se o alvo falhar)" : fallback.label + " · " + fallback.packageName);
         launcherReleaseStatus = text(
                 lastReleaseTag == null
-                        ? "Troque o launcher, atualize projetos oficiais ou instale um APK externo sem reinstalar o aplicativo."
+                        ? "Selecione, instale ou atualize um launcher."
                         : "Última consulta: " + lastReleasePkg + " · " + lastReleaseTag,
                 12, MUTED, false);
         LinearLayout.LayoutParams stLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1280,7 +1333,7 @@ public final class ManagerActivity extends Activity {
         if (!portrait) p1.rightMargin = dp(6);
         topBtns.addView(pickApk, p1);
 
-        Button addCustom = actionButton("Adicionar pacote manual", false);
+        Button addCustom = actionButton("Adicionar launcher", false);
         addCustom.setOnClickListener(v -> showAddCustomLauncherDialog());
         LinearLayout.LayoutParams p2 = portrait ? new LinearLayout.LayoutParams(-1, -2) : new LinearLayout.LayoutParams(0, -2, 1);
         if (portrait) p2.topMargin = dp(8);
@@ -1298,7 +1351,7 @@ public final class ManagerActivity extends Activity {
             }, false);
         }
         if (fallback != null) {
-            addButton(summary, "Remover launcher de recuperação", () -> {
+            addButton(summary, "Remover reserva", () -> {
                 LauncherController.setFallbackTarget(this, "", "", "");
                 sendHomeControl(Guard.ACTION_TARGET_CHANGED);
                 logEvent("Launcher de recuperação removido");
@@ -1307,7 +1360,7 @@ public final class ManagerActivity extends Activity {
         }
 
         LinearLayout catalogCard = card();
-        addCardHeader(catalogCard, "Catálogo expansível & Descoberta", "Launchers compatíveis e detectados");
+        addCardHeader(catalogCard, "Catálogo", "Launchers disponíveis");
         List<LauncherController.InstalledInfo> entries = LauncherController.inspectCatalog(this);
         for (LauncherController.InstalledInfo item : entries) {
             addLauncherEntryRow(catalogCard, item, active, fallback, portrait);
@@ -1380,7 +1433,7 @@ public final class ManagerActivity extends Activity {
             buttons.add(useBtn);
         }
         if (info.installed && !info.resolvedActivity.isEmpty() && !isActive && !isFallback) {
-            Button fbBtn = actionButton("Definir recuperação", true);
+            Button fbBtn = actionButton("Usar como reserva", true);
             fbBtn.setOnClickListener(v -> {
                 if (LauncherController.availableActivity(this, new LauncherCatalog.Target(
                         entry.packageName, info.resolvedActivity, entry.label)).isEmpty()) {
@@ -1396,7 +1449,7 @@ public final class ManagerActivity extends Activity {
             buttons.add(fbBtn);
         }
         if (isManuallyRegisteredLauncher(entry.packageName) && !isActive && !isFallback) {
-            Button removeRegistrationBtn = actionButton("Remover registro manual", true);
+            Button removeRegistrationBtn = actionButton("Remover cadastro", true);
             removeRegistrationBtn.setOnClickListener(v -> confirmRemoveCustomLauncher(entry));
             buttons.add(removeRegistrationBtn);
         }
@@ -1459,7 +1512,7 @@ public final class ManagerActivity extends Activity {
     private void confirmRemoveCustomLauncher(final LauncherCatalog.CatalogEntry entry) {
         new AlertDialog.Builder(this)
                 .setTitle("Remover registro de " + entry.label + "?")
-                .setMessage("Isso remove somente o cadastro manual do catálogo. O aplicativo não será desinstalado. Se ele também for detectado automaticamente como launcher HOME, continuará aparecendo na lista.")
+                .setMessage("Remove apenas o cadastro. O app não será desinstalado.")
                 .setNegativeButton("CANCELAR", (d, w) -> d.dismiss())
                 .setPositiveButton("REMOVER REGISTRO", (d, w) -> {
                     LauncherController.removeCustomLauncher(this, entry.packageName);
@@ -1631,7 +1684,7 @@ public final class ManagerActivity extends Activity {
         SelfUpdate.Pending pending = SelfUpdate.restore(this);
         if (pending != null) {
             new AlertDialog.Builder(this).setTitle("Atualização " + pending.version + " baixada")
-                .setMessage("O APK está no cache privado. Retomar verifica novamente sua integridade e assinatura.")
+                .setMessage("Atualização pronta. Retome ou descarte.")
                 .setNegativeButton("AGORA NÃO", null)
                 .setNeutralButton("DESCARTAR", (d,w) -> {
                     SelfUpdate.discard(this);
@@ -1642,7 +1695,7 @@ public final class ManagerActivity extends Activity {
             return;
         }
         latestCheckInProgress = true;
-        setGlobalNotice("Verificando versões oficiais, inclusive prévias…");
+        setGlobalNotice("Verificando atualização…");
         workerExecutor.execute(() -> {
             try {
                 SelfUpdatePolicy.Release release = SelfUpdate.check();
@@ -1650,13 +1703,13 @@ public final class ManagerActivity extends Activity {
                     latestCheckInProgress = false;
                     if (!resumed || isDestroyed() || isFinishing() || !"INÍCIO".equals(currentPage)) return;
                     if (release == null) {
-                        setGlobalNotice("Nenhuma versão superior encontrada no canal de prévias.");
+                        setGlobalNotice("Você está na versão mais recente.");
                         return;
                     }
                     new AlertDialog.Builder(this).setTitle("Fire Home Bridge " + release.version)
                         .setMessage((release.preview ? "Prévia para testes" : "Versão publicada")
                             + " · " + release.tag + "\nTamanho: " + formatBytes(release.size)
-                            + "\n\nA atualização preserva as configurações e exige confirmação do Fire OS.")
+                            + "\n\nAs configurações serão mantidas. Confirme no instalador.")
                         .setNegativeButton("AGORA NÃO", null)
                         .setPositiveButton("BAIXAR E INSTALAR", (d,w) -> downloadSelfUpdate(release))
                         .show();
@@ -1832,8 +1885,18 @@ public final class ManagerActivity extends Activity {
     }
 
     private void showPerformance() {
+        if (BridgeState.isPaused(this)) {
+            LinearLayout pausedCard = card();
+            addCardHeader(pausedCard, "Desempenho", "Bridge pausado");
+            pausedCard.addView(text("Monitoramento e limpeza suspensos.", 13, MUTED, false));
+            addLine(pausedCard, "Última limpeza", RamGuardian.getLastAutoActionSummary(this));
+            addLine(pausedCard, "Apps protegidos", RamGuardian.recentDisplay(this));
+            Button resumeButton = addButton(pausedCard, "Retomar Bridge", this::toggleGlobalPause, true);
+            resumeButton.setId(3001);
+            return;
+        }
         LinearLayout live = card();
-        addCardHeader(live, "Monitor calibrado", "Memória e Guardião automático");
+        addCardHeader(live, "Memória", "Uso de recursos");
         perfRamBar = new RamBarView(this);
         LinearLayout.LayoutParams barLp = new LinearLayout.LayoutParams(-1, dp(18));
         barLp.topMargin = dp(10);
@@ -1841,14 +1904,14 @@ public final class ManagerActivity extends Activity {
         live.addView(perfRamBar, barLp);
 
         perfRamValue = addMetricLine(live, "RAM disponível / total", "Lendo…");
-        perfPressureValue = addMetricLine(live, "Pressão e piso calibrado", "Lendo…");
+        perfPressureValue = addMetricLine(live, "Pressão de memória", "Lendo…");
         perfPssValue = addMetricLine(live, "PSS do aplicativo", "Lendo…");
         perfHeapValue = addMetricLine(live, "Heap Java do aplicativo", "Lendo…");
         perfCpuValue = addMetricLine(live, "CPU do aplicativo", "Lendo…");
         perfThermalValue = addMetricLine(live, "Estado térmico", "Lendo…");
         perfTrimValue = addMetricLine(live, "Último aviso de memória", lastTrimSummary());
 
-        TextView trendTitle = text("Histórico recente de RAM disponível", 12, MUTED, false);
+        TextView trendTitle = text("RAM disponível", 12, MUTED, false);
         LinearLayout.LayoutParams trendTitleLp = new LinearLayout.LayoutParams(-1, -2);
         trendTitleLp.topMargin = dp(10);
         live.addView(trendTitle, trendTitleLp);
@@ -1868,25 +1931,25 @@ public final class ManagerActivity extends Activity {
         }
         if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             addButton(live, autoGuardianOn
-                    ? "Desativar limpeza automática de RAM"
-                    : "Ativar limpeza automática de RAM", () -> {
-                boolean nextState = !RamGuardian.isAutoEnabled(this);
+                    ? "Desativar limpeza automática"
+                    : "Ativar limpeza automática", () -> {
+                boolean nextState = !RamGuardian.isAutoConfigured(this);
                 RamGuardian.setAutoEnabled(this, nextState);
                 logEvent("Limpeza automática de RAM " + (nextState ? "ativada" : "desativada"));
                 showPage("DESEMPENHO");
             }, false);
         } else {
-            TextView passiveMemory = text("No Android 14/API 34 ou superior, aplicativos comuns não podem encerrar processos de terceiros. O Fire Home Bridge mantém medições e monitoramento, sem simular limpeza.", 12, WARN, false);
+            TextView passiveMemory = text("Android 14+: apenas monitoramento de memória.", 12, WARN, false);
             passiveMemory.setPadding(0, dp(6), 0, dp(4));
             live.addView(passiveMemory);
         }
 
         LinearLayout processes = card();
-        addCardHeader(processes, "Análise por prioridade", "Apps em segundo plano");
+        addCardHeader(processes, "Processos", "Apps em segundo plano");
         TextView processNote = text(
                 Build.VERSION.SDK_INT <= 28
-                        ? "Preserva launchers, workers de sincronização de cards (SmartTube/Nuvio/HBO), três últimos apps e caches leves."
-                        : "Android 10+: usa Uso de Apps para listar apenas apps ociosos; a visibilidade varia por firmware.",
+                        ? "Exclui apps recentes, launchers e serviços ativos."
+                        : "Android 10+: lista apps ociosos conforme o histórico de uso.",
                 12, MUTED, false);
         processNote.setGravity(Gravity.TOP);
         LinearLayout.LayoutParams processNoteLp = new LinearLayout.LayoutParams(-1, -2);
@@ -1926,7 +1989,7 @@ public final class ManagerActivity extends Activity {
         if (!portrait) scanLp.rightMargin = dp(6);
         cleanupActions.addView(processScan, scanLp);
 
-        batchCleanupButton = actionButton("Liberar seguros", false);
+        batchCleanupButton = actionButton("Liberar RAM", false);
         batchCleanupButton.setEnabled(false);
         batchCleanupButton.setAlpha(0.55f);
         batchCleanupButton.setOnClickListener(v -> confirmBatchCleanup());
@@ -1949,7 +2012,7 @@ public final class ManagerActivity extends Activity {
         processes.addView(processResults, processResultsLp);
 
         LinearLayout render = card();
-        addCardHeader(render, "Latência e fluidez", "Redirecionamento HOME e teste de 20 s");
+        addCardHeader(render, "Desempenho", "Latência e fluidez");
         perfFrameValue = addMetricLine(render, "Quadros lentos da interface", "Coletando…");
         perfHomeLatencyValue = addLine(render, "Última janela medida após HOME", homeLatencySummary());
         perfHomeAverageValue = addLine(render, "Média HOME → launcher", homeAverageSummary());
@@ -1990,7 +2053,7 @@ public final class ManagerActivity extends Activity {
     }
 
     private void startPerformanceMonitor() {
-        if (performanceMonitorRunning || !"DESEMPENHO".equals(currentPage) || isFinishing()) return;
+        if (performanceMonitorRunning || !"DESEMPENHO".equals(currentPage) || isFinishing() || BridgeState.isPaused(this)) return;
         performanceMonitorRunning = true;
         nextPssAt = 0L;
         cpuPreviousWallMs = -1L;
@@ -2180,6 +2243,7 @@ public final class ManagerActivity extends Activity {
     }
 
     private void startBenchmark() {
+        if (BridgeState.isPaused(this)) return;
         if (!performanceMonitorRunning) startPerformanceMonitor();
         benchmarkRunning = true;
         benchmarkStartedAt = SystemClock.elapsedRealtime();
@@ -2260,7 +2324,7 @@ public final class ManagerActivity extends Activity {
     }
 
     private void scanBackgroundProcesses() {
-        if (processResults == null || processScanStatus == null) return;
+        if (BridgeState.isPaused(this) || processResults == null || processScanStatus == null) return;
         if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             processResults.removeAllViews();
             currentCandidates.clear();
@@ -2522,7 +2586,7 @@ public final class ManagerActivity extends Activity {
                     ? "Liberar seguros (" + safeTargets.size() + " · " + formatBytes(totalKb * 1024L) + ")"
                     : "Liberar seguros (" + safeTargets.size() + " apps)");
         } else {
-            batchCleanupButton.setText("Liberar seguros");
+            batchCleanupButton.setText("Liberar RAM");
         }
     }
 
@@ -2669,6 +2733,7 @@ public final class ManagerActivity extends Activity {
     }
 
     private void executeSafeCleanup(final List<ProcessCandidate> targets, final String labelSummary) {
+        if (BridgeState.isPaused(this)) { setGlobalNotice("Retome o Bridge para limpar a RAM."); return; }
         if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
             setGlobalNotice("Nenhum processo foi encerrado: Android 14/API 34+ bloqueia essa operação para apps comuns.");
             return;
@@ -2688,7 +2753,7 @@ public final class ManagerActivity extends Activity {
         if (processCleanupResult != null) processCleanupResult.setText("Aguardando estabilização de RAM e verificação de PID (3,5 s)…");
 
         workerExecutor.execute(() -> {
-            if (runId != cleanupGeneration) return;
+            if (runId != cleanupGeneration || BridgeState.isPaused(this)) return;
             long navigation = RamGuardian.beginManual(snapshot);
             if (navigation < 0L) {
                 manualStatus(runId, "A navegação mudou ou há uma limpeza em andamento. Aguarde antes de tentar novamente.");
@@ -2972,7 +3037,7 @@ public final class ManagerActivity extends Activity {
         LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
 
         LinearLayout detectorCard = card();
-        addCardHeader(detectorCard, "1. Motor HOME Universal", "Detecção antecipada e aceleração");
+        addCardHeader(detectorCard, "HOME", "Detecção e aceleração");
         addLine(detectorCard, "Launcher preferido", active.label + " (" + active.packageName + ")");
         addLine(detectorCard, "Mecanismo HOME", homeEngineState());
         addLine(detectorCard, "Detector antecipado (READ_LOGS)", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Permissão concedida" : "Aguardando ADB"));
@@ -2990,20 +3055,12 @@ public final class ManagerActivity extends Activity {
                 showPage("CONFIGURAÇÕES");
             }, false);
         }
-        settingsOverrideValue = addLine(detectorCard, "Possível disputa por HOME", overrideContentionSummary());
+        settingsOverrideValue = addLine(detectorCard, "Conflito de HOME", overrideContentionSummary());
         addDivider(detectorCard);
-        addButton(detectorCard, homeEnabled ? "Pausar mecanismo HOME" : "Ativar mecanismo HOME", () -> {
+        addButton(detectorCard, homeEnabled ? "Desativar HOME" : "Ativar HOME", () -> {
             boolean next = !getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).getBoolean("master_enabled", true);
             getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit().putBoolean("master_enabled", next).commit();
-            if (Build.VERSION.SDK_INT < 28) {
-                if (next && RamGuardian.hasUsageAccess(this)) Keeper.start(this);
-                else Keeper.stop(this);
-            } else {
-                if (next && Build.VERSION.SDK_INT == 28 && Guard.isConnected()) AlarmTuning.engage(this);
-                else AlarmTuning.release(this);
-                Guard.refreshAlarmTuning();
-            }
-            sendHomeControl(next ? "com.firehome.manager.action.RESUME_GUARD" : "com.firehome.manager.action.PAUSE_GUARD");
+            Guard.syncMasterState(this);
             logEvent("Mecanismo HOME " + (next ? "ativado" : "pausado"));
             showPage("CONFIGURAÇÕES");
         }, true);
@@ -3011,8 +3068,7 @@ public final class ManagerActivity extends Activity {
             boolean next = !getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true);
             getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).edit().putBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, next).apply();
             if (next) {
-                boolean masterOn = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
-                        .getBoolean("master_enabled", true);
+                boolean masterOn = BridgeState.homeEnabled(this);
                 if (masterOn) sendHomeControl(HomeLogcatWatcher.ACTION_START);
             } else {
                 HomeLogcatWatcher.stop();
@@ -3020,7 +3076,7 @@ public final class ManagerActivity extends Activity {
             logEvent("Detector antecipado " + (next ? "ativado" : "desativado"));
             showPage("CONFIGURAÇÕES");
         }, false);
-        addButton(detectorCard, "Reiniciar mecanismo HOME", () -> {
+        addButton(detectorCard, "Reiniciar HOME", () -> {
             sendHomeControl("com.firehome.manager.action.RESTART_GUARD");
             logEvent("Mecanismo HOME reiniciado pelo gerenciador");
             showPage("CONFIGURAÇÕES");
@@ -3040,14 +3096,14 @@ public final class ManagerActivity extends Activity {
             showPage("CONFIGURAÇÕES");
         }, false);
         if (!readLogsGranted && watcherEnabled) {
-            addButton(detectorCard, "Como liberar READ_LOGS pelo ADB", () -> new AlertDialog.Builder(this)
+            addButton(detectorCard, "Permitir READ_LOGS (ADB)", () -> new AlertDialog.Builder(this)
                     .setTitle("Permissão do detector antecipado")
                     .setMessage("No computador, com o Fire Stick conectado por ADB, execute:\n\nadb shell pm grant com.firehome.manager android.permission.READ_LOGS\n\nDepois volte ao aplicativo e reinicie o mecanismo HOME. Sem essa permissão, o Guard continua usando o detector de acessibilidade.")
                     .setPositiveButton("OK", null).show(), false);
         }
         if (Build.VERSION.SDK_INT == 28) {
-            addButton(detectorCard, "Otimizar alarme HOME (Fire OS 7)", () -> {
-                boolean enabled = homeControls.getBoolean("master_enabled", true) && Guard.isConnected();
+            addButton(detectorCard, "Ajustar alarme (Fire OS 7)", () -> {
+                boolean enabled = BridgeState.homeEnabled(this) && Guard.isConnected();
                 boolean optimized = enabled && AlarmTuning.engage(this);
                 Guard.refreshAlarmTuning();
                 String message = AlarmTuning.describe(this);
@@ -3068,12 +3124,12 @@ public final class ManagerActivity extends Activity {
         }
 
         LinearLayout transitionCard = card();
-        addCardHeader(transitionCard, "2. Transição Visual & Permissões", "Acessibilidade e Uso de Apps");
-        settingsEngineStateValue = addLine(transitionCard, "Estado do motor HOME", homeEngineState());
+        addCardHeader(transitionCard, "Permissões", "Acessibilidade e Uso de Apps");
+        settingsEngineStateValue = addLine(transitionCard, "Estado", homeEngineState());
         settingsUsageStateValue = addLine(transitionCard, "Uso de Apps", usageAccessSummary());
-        addLine(transitionCard, "Transição HOME", "Direta, sem overlay ou imagem sintética; a Amazon ainda depende do comportamento do firmware");
+        addLine(transitionCard, "Transição HOME", "Direta, sem sobreposição.");
         addDivider(transitionCard);
-        TextView transitionNote = text("O Fire Home Bridge não cria tela preta nem prévias fictícias. A ausência total de quadros da Amazon precisa ser validada no Fire TV.", 12, WARN, false);
+        TextView transitionNote = text("A transição depende da versão do Fire OS.", 12, WARN, false);
         transitionNote.setPadding(0, dp(6), 0, dp(4));
         transitionCard.addView(transitionNote);
         if (Build.VERSION.SDK_INT >= 28) {
@@ -3082,25 +3138,25 @@ public final class ManagerActivity extends Activity {
         addButton(transitionCard, "Abrir Uso de Apps", () -> openSettings(Settings.ACTION_USAGE_ACCESS_SETTINGS), false);
 
         LinearLayout tuning = card();
-        addCardHeader(tuning, "3. Memória & Proteções", "Guardião automático e exclusões");
+        addCardHeader(tuning, "RAM", "Limpeza e proteção");
         settingsAutoCleanupValue = addLine(tuning, "Limpeza automática de RAM", autoCleanupStatus(false));
         addLine(tuning, "Preservar apps usados nos últimos", RamGuardian.getKeepWarmMinutes(this) + " min");
         addDivider(tuning);
         if (RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
-            addButton(tuning, RamGuardian.isAutoEnabled(this)
-                    ? "Desativar limpeza automática de RAM"
-                    : "Ativar limpeza automática de RAM", () -> {
-                boolean nextState = !RamGuardian.isAutoEnabled(this);
+            addButton(tuning, RamGuardian.isAutoConfigured(this)
+                    ? "Desativar limpeza automática"
+                    : "Ativar limpeza automática", () -> {
+                boolean nextState = !RamGuardian.isAutoConfigured(this);
                 RamGuardian.setAutoEnabled(this, nextState);
                 logEvent("Limpeza automática de RAM " + (nextState ? "ativada" : "desativada"));
                 showPage("CONFIGURAÇÕES");
             }, false);
         } else {
-            TextView passiveMemory = text("Monitoramento passivo neste Android: a limpeza de processos de terceiros é bloqueada pelo sistema.", 12, WARN, false);
+            TextView passiveMemory = text("Limpeza de outros apps indisponível nesta versão do Android.", 12, WARN, false);
             passiveMemory.setPadding(0, dp(6), 0, dp(4));
             tuning.addView(passiveMemory);
         }
-        addButton(tuning, "Alterar tempo de preservação (3 / 10 / 30 min)", () -> {
+        addButton(tuning, "Tempo de proteção", () -> {
             int minutes = RamGuardian.cycleKeepWarmMinutes(this);
             logEvent("Tempo de preservação de apps recentes: " + minutes + " min");
             showPage("CONFIGURAÇÕES");
@@ -3125,10 +3181,10 @@ public final class ManagerActivity extends Activity {
 
     private void showHistory() {
         LinearLayout logs = card();
-        addCardHeader(logs, "Auditoria", "Histórico local de ações");
-        addButton(logs, "Exportar registros (.TXT)", () -> exportDiagnostics(null), true);
-        addButton(logs, "Salvar registros como…", this::chooseDiagnosticDestination, false);
-        logs.addView(text("Inclui HOME, RAM, estado do app e nomes de pacotes. Sem envio automático. Os eventos detalhados pertencem à sessão atual.", 12, MUTED, false));
+        addCardHeader(logs, "Registros", "Histórico");
+        addButton(logs, "Exportar TXT", () -> exportDiagnostics(null), true);
+        addButton(logs, "Salvar como…", this::chooseDiagnosticDestination, false);
+        logs.addView(text("Diagnóstico da sessão e histórico. Exportação local.", 12, MUTED, false));
         addDivider(logs);
         String raw = history.getString("events", "[]");
         try {
@@ -3186,6 +3242,7 @@ public final class ManagerActivity extends Activity {
                 .append("model=").append(Build.MODEL).append(" | api=").append(Build.VERSION.SDK_INT)
                 .append(" | firmware=").append(Build.DISPLAY).append('\n')
                 .append("target=").append(target.packageName).append(" | version=").append(packageVersion(target.packageName)).append('\n')
+                .append("global_paused=").append(BridgeState.isPaused(this)).append('\n')
                 .append("engine=").append(homeEngineState()).append('\n')
                 .append("reader=").append(watcherState(controls)).append('\n')
                 .append("reader_details=").append(HomeLogcatWatcher.diagnostics()).append('\n')
@@ -3248,19 +3305,20 @@ public final class ManagerActivity extends Activity {
     private String usageAccessSummary() {
         if (RamGuardian.hasUsageAccess(this)) return "Permitido";
         return Build.VERSION.SDK_INT < 28
-                ? "Não permitido (necessário para o Keeper e limpeza segura)"
-                : "Não permitido (necessário para preservar apps recentes)";
+                ? "Não permitido"
+                : "Não permitido";
     }
 
     private String autoCleanupStatus(boolean includeDetails) {
+        if (BridgeState.isPaused(this)) return "Pausada";
         if (!RamCleanupPolicy.supportsCrossAppBackgroundCleanup(Build.VERSION.SDK_INT)) {
-            return "Monitoramento passivo · Android 14+ não permite encerrar outros apps";
+            return "Somente monitoramento (Android 14+)";
         }
-        if (!RamGuardian.isAutoEnabled(this)) return "Desativado pelo usuário";
-        if (!RamGuardian.hasUsageAccess(this)) return "Ativo · aguardando Uso de Apps";
+        if (!RamGuardian.isAutoEnabled(this)) return "Desativada";
+        if (!RamGuardian.hasUsageAccess(this)) return "Aguardando permissão de uso";
         return includeDetails
-                ? "Ativo · preserva launcher, sincronização de cards, três últimos apps e demais recentes"
-                : "Ativo (calibrado)";
+                ? "Ativa · protege apps recentes e serviços"
+                : "Ativa";
     }
 
     private String alarmState() {
@@ -3271,7 +3329,7 @@ public final class ManagerActivity extends Activity {
 
     private String watcherState(SharedPreferences controls) {
         if (Build.VERSION.SDK_INT < 28) return "Não aplicável";
-        if (!controls.getBoolean("master_enabled", true)) return "Pausado pelo usuário";
+        if (!BridgeState.homeEnabled(this)) return "Pausado";
         if (!controls.getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true)) return "Desativado";
         if (!Guard.isConnected()) return "Aguardando conexão do Guard";
         if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) {
@@ -3298,11 +3356,10 @@ public final class ManagerActivity extends Activity {
     }
 
     private String homeEngineState() {
+        if (!BridgeState.homeEnabled(this)) return "Pausado";
         if (Build.VERSION.SDK_INT >= 28) {
-            if (!getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
-                    .getBoolean("master_enabled", true)) return "Pausado pelo usuário";
             if (Guard.isConnected()) return "Guard conectado";
-            return isGuardServiceEnabled() ? "Guard habilitado, aguardando conexão" : "Guard não habilitado";
+            return isGuardServiceEnabled() ? "Aguardando conexão" : "Acessibilidade desativada";
         }
         try {
             AppOpsManager ops = (AppOpsManager) getSystemService(APP_OPS_SERVICE);
@@ -3360,7 +3417,7 @@ public final class ManagerActivity extends Activity {
         try {
             LauncherCatalog.Target target = LauncherController.resolveActiveOrFallback(this);
             if (target == null) {
-                setGlobalNotice("Nenhum launcher configurado está instalado. Abra a aba Launchers para instalar ou escolher um.");
+                setGlobalNotice("Nenhum launcher disponível. Abra a aba Launchers.");
                 return;
             }
             Intent intent = LauncherController.buildLaunchIntent(this, target);

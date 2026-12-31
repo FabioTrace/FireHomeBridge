@@ -123,7 +123,7 @@ public final class Guard extends AccessibilityService {
             if (ACTION_TARGET_CHANGED.equals(action)) {
                 resetHomeMechanism();
                 invalidateTargetCache();
-                warmupLaunchPendingIntent();
+                if (masterEnabled() && !paused) warmupLaunchPendingIntent();
                 log("target launcher updated; cache refreshed");
             } else if ("com.firehome.manager.action.RESTART_GUARD".equals(action)) {
                 if (!masterEnabled()) {
@@ -225,7 +225,7 @@ public final class Guard extends AccessibilityService {
     }
 
     private boolean masterEnabled() {
-        return getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE).getBoolean("master_enabled", true);
+        return BridgeState.homeEnabled(this);
     }
 
     private void startHomeWatcher() { startHomeWatcher(false); }
@@ -267,6 +267,7 @@ public final class Guard extends AccessibilityService {
 
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            if (!masterEnabled() || paused) return;
             wokeAt = SystemClock.elapsedRealtime();
             log("screen on");
             // A wakeup is not another press. Resume only a due retry within the original budget.
@@ -282,6 +283,40 @@ public final class Guard extends AccessibilityService {
         LauncherCatalog.Target active = LauncherController.getActiveTarget(context);
         return LauncherController.hasCompetingLauncherAccessibility(context,
                 active != null ? active.packageName : LauncherCatalog.DEFAULT_PACKAGE);
+    }
+
+    // Called on the application's main thread after the persistent setting changes.
+    // The accessibility binding remains intact, so no ADB grant is lost.
+    static void syncMasterState(Context context) {
+        boolean enabled = BridgeState.homeEnabled(context);
+        Guard current = running;
+        if (Build.VERSION.SDK_INT < 28) {
+            if (enabled && RamGuardian.hasUsageAccess(context)) Keeper.start(context);
+            else Keeper.stop(context);
+            return;
+        }
+        if (current == null) {
+            if (!enabled) {
+                HomeLogcatWatcher.stop();
+                cancelPendingLaunch(context);
+                AlarmTuning.release(context);
+            }
+            return;
+        }
+        paused = !enabled;
+        current.resetHomeMechanism();
+        if (!enabled) {
+            HomeLogcatWatcher.stop();
+            if (current.launchPendingIntent != null) current.launchPendingIntent.cancel();
+            current.invalidateTargetCache();
+            AlarmTuning.release(context);
+        } else {
+            if (Build.VERSION.SDK_INT == 28) AlarmTuning.engage(context);
+            current.invalidateTargetCache();
+            current.warmupLaunchPendingIntent();
+            current.startHomeWatcher(true);
+        }
+        current.applyAlarmTuningState();
     }
 
     static void pause() {
@@ -323,7 +358,8 @@ public final class Guard extends AccessibilityService {
         }
         retriesEnabled = Build.VERSION.SDK_INT >= 29 || AlarmTuning.isOptimized(this);
         launchPolicy = new HomeLaunchPolicy(retriesEnabled);
-        warmupLaunchPendingIntent();
+        RamGuardian.syncPause(this);
+        if (enabled) warmupLaunchPendingIntent();
         try {
             IntentFilter homeFilter = new IntentFilter(HomeLogcatWatcher.ACTION_HOME_SIGNAL);
             homeFilter.addAction(ACTION_TARGET_CHANGED);
@@ -1014,7 +1050,15 @@ public final class Guard extends AccessibilityService {
         try {
             AlarmManager alarms = (AlarmManager) context.getSystemService(Context.ALARM_SERVICE);
             LauncherCatalog.Target target = LauncherController.resolveActiveOrFallback(context);
-            if (alarms != null && target != null) alarms.cancel(launch(context, target));
+            if (target != null) {
+                PendingIntent token = PendingIntent.getActivity(context, 0,
+                        LauncherController.buildHomeLaunchIntent(context, target),
+                        PendingIntent.FLAG_NO_CREATE | PendingIntent.FLAG_IMMUTABLE);
+                if (token != null) {
+                    if (alarms != null) alarms.cancel(token);
+                    token.cancel();
+                }
+            }
         } catch (Throwable ignored) { }
     }
 

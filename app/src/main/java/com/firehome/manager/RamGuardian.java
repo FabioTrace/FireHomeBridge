@@ -115,7 +115,13 @@ final class RamGuardian {
 
     private RamGuardian() { }
 
+    static void syncPause(Context context) { WORK.setPaused(BridgeState.isPaused(context)); }
+
     static boolean isAutoEnabled(Context context) {
+        return !BridgeState.isPaused(context) && isAutoConfigured(context);
+    }
+
+    static boolean isAutoConfigured(Context context) {
         if (context == null) return true;
         return context.getApplicationContext()
                 .getSharedPreferences(LEGACY_SETTINGS_PREFS, Context.MODE_PRIVATE)
@@ -399,7 +405,7 @@ final class RamGuardian {
     }
 
     static void recordForegroundApp(Context context, String pkg) {
-        if (context == null || pkg == null || pkg.equals(recent(context).slot(0))
+        if (context == null || BridgeState.isPaused(context) || pkg == null || pkg.equals(recent(context).slot(0))
                 || RamCleanupPolicy.isProtectedCriticalName(context.getPackageName(), pkg, null)
                 || isAmazonProtected(pkg) || pkg.endsWith(".packageinstaller")
                 || pkg.endsWith(".permissioncontroller") || pkg.endsWith(".documentsui")) return;

@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.9 · código 52
+
+Corrige fuga de foco nas extremidades e remove navegação circular na barra. A pausa geral persistente não sobrescreve as preferências HOME/RAM. Cancela novas ações, restaura o ajuste de alarme conforme o mecanismo de recuperação existente e conserva a conexão de acessibilidade para retomada. Um encerramento já entregue ao sistema não é reversível. O gerenciador continua disponível para configuração, exportação e atualização manual. Interface com textos reduzidos.
+
 ## Candidata 4.0.8 · código 51
 
 Atualização manual pela aba Início, inclusive prévias, com assinatura original, SHA-256 e código superior. Usa o instalador do sistema e cache separado do catálogo. Ao subir ou pressionar Voltar no conteúdo, preserva a aba ativa e retorna o foco à barra; um segundo Voltar na aba ativa sai do gerenciador. Nenhuma alteração na política HOME/RAM da 4.0.7, cuja validação física continua pendente.
