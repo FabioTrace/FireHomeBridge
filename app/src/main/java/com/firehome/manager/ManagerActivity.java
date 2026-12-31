@@ -48,6 +48,7 @@ import org.json.JSONObject;
 
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
+import java.io.IOException;
 import java.lang.reflect.Method;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -92,6 +93,10 @@ public final class ManagerActivity extends Activity {
     private ScrollView pageScroll;
     private TextView globalStatus;
     private TextView headerSubtitle;
+    private TextView headerVersion;
+    private Button selfUpdateButton;
+    private boolean selfCheckRunning;
+    private boolean manualUpdateRequested;
     private TextView homeEngineStateValue;
     private static final String SYSTEM_REVISION = "observed_system_revision";
     private boolean revisionChanged;
@@ -382,6 +387,8 @@ public final class ManagerActivity extends Activity {
         String notice = reconcilePackages(returned);
         refreshDynamicStatus();
         if ("INÍCIO".equals(currentPage)) scheduleHomeRefresh();
+        refreshUpdateNotice();
+        maybeCheckUpdate(false);
         if ("DESEMPENHO".equals(currentPage)) startPerformanceMonitor();
         else if ("LAUNCHERS".equals(currentPage)) showPage("LAUNCHERS");
         if (notice != null) setGlobalNotice(notice);
@@ -563,6 +570,15 @@ public final class ManagerActivity extends Activity {
 
     @Override protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_SELF_UPDATE) {
+            selfInstallerOpen = false;
+            if (resultCode != RESULT_OK) {
+                String detail = data == null ? "" : data.getStringExtra("android.content.pm.extra.STATUS_MESSAGE");
+                logEvent("Instalador de atualização: resultado " + resultCode + (detail == null || detail.isEmpty() ? "" : " · " + detail));
+                setGlobalNotice("Atualização não concluída. Consulte Registros.");
+            }
+            return;
+        }
         if (requestCode == REQ_EXPORT) {
             exportPickerOpen = false;
             if (resultCode == RESULT_OK && data != null && data.getData() != null)
@@ -592,6 +608,7 @@ public final class ManagerActivity extends Activity {
         pageScroll = null;
         globalStatus = null;
         headerSubtitle = null;
+        selfUpdateButton = null;
         homeEngineStateValue = null;
         readerValue = null;
         outcomeValue = null;
@@ -712,11 +729,14 @@ public final class ManagerActivity extends Activity {
         titleWrap.addView(headerSubtitle);
         header.addView(titleWrap, new LinearLayout.LayoutParams(0, -2, 1));
 
-        TextView version = text(safe(Build.MODEL) + " · v" + APP_VERSION, 11, ACCENT, true);
-        version.setSingleLine(false);
+        headerVersion = text("v" + APP_VERSION, 11, MUTED, true);
+        headerVersion.setSingleLine(false);
+        headerVersion.setGravity(Gravity.CENTER);
+        headerVersion.setPadding(dp(12),dp(8),dp(12),dp(8));
+        headerVersion.setBackground(panelDrawable(PANEL_ALT, BORDER, 0, 20));
         LinearLayout.LayoutParams verLp = new LinearLayout.LayoutParams(-2, -2);
         verLp.leftMargin = dp(8);
-        header.addView(version, verLp);
+        header.addView(headerVersion, verLp);
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
@@ -1042,6 +1062,7 @@ public final class ManagerActivity extends Activity {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
             headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
         }
+        selfUpdateButton = null;
         homeEngineStateValue = null;
         readerValue = null;
         outcomeValue = null;
@@ -1088,6 +1109,7 @@ public final class ManagerActivity extends Activity {
             pageScroll.scrollTo(0, 0);
             if (!pageContent.isInTouchMode()) focusActiveTab();
         }
+        refreshUpdateNotice();
         setGlobalNotice(null);
     }
 
@@ -1235,7 +1257,8 @@ public final class ManagerActivity extends Activity {
         Button pauseButton = addButton(hero, BridgeState.isPaused(this) ? "Retomar Bridge" : "Pausar Bridge",
                 this::toggleGlobalPause, true);
         pauseButton.setId(3001);
-        addButton(hero, "Verificar atualização · v" + APP_VERSION, this::checkSelfUpdate, false);
+        selfUpdateButton = addButton(hero, "Verificar atualização", this::checkSelfUpdate, false);
+        refreshUpdateNotice();
 
         LinearLayout grid = new LinearLayout(this);
         grid.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
@@ -1466,7 +1489,10 @@ public final class ManagerActivity extends Activity {
             buttons.add(store);
         }
         if (entry.hasOfficialUpdateFeed()) {
-            Button updBtn = actionButton(info.installed ? "Atualizar oficial" : "Instalar oficial", true);
+            boolean supported = Build.VERSION.SDK_INT >= LauncherCatalog.minimumSdk(entry.packageName);
+            Button updBtn = actionButton(supported ? (info.installed ? "Atualizar" : "Instalar") : "Requer Android 8+", true);
+            updBtn.setEnabled(supported);
+            updBtn.setAlpha(supported ? 1f : 0.55f);
             updBtn.setOnClickListener(v -> checkCatalogRelease(entry));
             buttons.add(updBtn);
         }
@@ -1694,33 +1720,70 @@ public final class ManagerActivity extends Activity {
                 .show();
             return;
         }
-        latestCheckInProgress = true;
-        setGlobalNotice("Verificando atualização…");
+        SelfUpdatePolicy.Release cached=UpdateNotice.cached(this);
+        if (cached != null && !UpdateNotice.due(this,System.currentTimeMillis())) {
+            offerSelfUpdate(cached);
+            return;
+        }
+        maybeCheckUpdate(true);
+    }
+
+    private void refreshUpdateNotice() {
+        SelfUpdatePolicy.Release release = UpdateNotice.cached(this);
+        if (headerVersion != null) {
+            headerVersion.setText(release == null ? "v" + APP_VERSION : "Nova versão · " + release.version);
+            headerVersion.setTextColor(release == null ? MUTED : ACCENT);
+            headerVersion.setBackground(panelDrawable(release == null ? PANEL_ALT : 0xFF284A43,BORDER,0,20));
+        }
+        if (selfUpdateButton != null) {
+            selfUpdateButton.setText(release == null ? (selfCheckRunning ? "Verificando atualização…" : "Verificar atualização")
+                    : "Atualizar para " + release.version + (release.preview ? " · prévia" : ""));
+            selfUpdateButton.setTag(release != null);
+            styleActionButton(selfUpdateButton,selfUpdateButton.hasFocus());
+        }
+    }
+
+    private void maybeCheckUpdate(boolean manual) {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        if (manual) manualUpdateRequested = true;
+        if (selfCheckRunning) return;
+        if (!manual && (!UpdateNotice.due(this,System.currentTimeMillis()) || downloadInProgress || latestCheckInProgress)) return;
+        selfCheckRunning = true;
+        UpdateNotice.started(this,System.currentTimeMillis());
+        refreshUpdateNotice();
+        if (manual) setGlobalNotice("Verificando atualização…");
         workerExecutor.execute(() -> {
+            SelfUpdatePolicy.Release found=null;
+            String error=null;
             try {
-                SelfUpdatePolicy.Release release = SelfUpdate.check();
-                main.post(() -> {
-                    latestCheckInProgress = false;
-                    if (!resumed || isDestroyed() || isFinishing() || !"INÍCIO".equals(currentPage)) return;
-                    if (release == null) {
-                        setGlobalNotice("Você está na versão mais recente.");
-                        return;
-                    }
-                    new AlertDialog.Builder(this).setTitle("Fire Home Bridge " + release.version)
-                        .setMessage((release.preview ? "Prévia para testes" : "Versão publicada")
-                            + " · " + release.tag + "\nTamanho: " + formatBytes(release.size)
-                            + "\n\nAs configurações serão mantidas. Confirme no instalador.")
-                        .setNegativeButton("AGORA NÃO", null)
-                        .setPositiveButton("BAIXAR E INSTALAR", (d,w) -> downloadSelfUpdate(release))
-                        .show();
-                });
-            } catch (Exception failure) {
-                main.post(() -> {
-                    latestCheckInProgress = false;
-                    if (!isDestroyed()) setGlobalNotice("Falha ao consultar atualização: " + failure.getMessage());
-                });
-            }
+                found=SelfUpdate.check();
+                UpdateNotice.completed(getApplicationContext(),found);
+            } catch (Exception failure) { error=failure.getMessage(); }
+            final SelfUpdatePolicy.Release release=found;
+            final String problem=error;
+            main.post(() -> {
+                selfCheckRunning=false;
+                boolean requested=manualUpdateRequested;
+                manualUpdateRequested=false;
+                if(isDestroyed() || isFinishing()) return;
+                refreshUpdateNotice();
+                if(!requested || !resumed || !"INÍCIO".equals(currentPage)) return;
+                if(problem!=null) {
+                    setGlobalNotice("Falha na consulta: " + problem);
+                    return;
+                }
+                if(release==null) setGlobalNotice("Você está na versão mais recente.");
+                else if(!packageBusy()) offerSelfUpdate(release);
+            });
         });
+    }
+
+    private void offerSelfUpdate(SelfUpdatePolicy.Release release) {
+        new AlertDialog.Builder(this).setTitle("Atualização " + release.version)
+                .setMessage((release.preview ? "Prévia" : "Versão publicada") + " · " + formatBytes(release.size)
+                    + "\n\nAs configurações serão mantidas. Confirme no instalador.")
+                .setNegativeButton("AGORA NÃO",null)
+                .setPositiveButton("BAIXAR E INSTALAR",(d,w)->downloadSelfUpdate(release)).show();
     }
 
     private void downloadSelfUpdate(SelfUpdatePolicy.Release release) {
@@ -1793,7 +1856,7 @@ public final class ManagerActivity extends Activity {
     }
 
     private void checkCatalogRelease(final LauncherCatalog.CatalogEntry entry) {
-        if (!entry.hasOfficialUpdateFeed()) return;
+        if (!entry.hasOfficialUpdateFeed() || Build.VERSION.SDK_INT < LauncherCatalog.minimumSdk(entry.packageName)) return;
         if (packageBusy()) return;
         latestCheckInProgress = true;
         final String apiUrl = "https://api.github.com/repos/" + entry.githubRepo + "/releases/latest";
@@ -1808,16 +1871,20 @@ public final class ManagerActivity extends Activity {
                 c.setRequestProperty("User-Agent", ProductIdentity.USER_AGENT);
                 if (c.getResponseCode() != 200) throw new Exception("GitHub HTTP " + c.getResponseCode());
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
-                InputStream in = c.getInputStream();
-                byte[] buffer = new byte[8192];
-                int count;
-                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
-                in.close();
+                try (InputStream in = c.getInputStream()) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = in.read(buffer)) != -1) {
+                        if (out.size()+count>2*1024*1024) throw new IOException("Resposta excessiva.");
+                        out.write(buffer,0,count);
+                    }
+                }
                 JSONObject json = new JSONObject(out.toString("UTF-8"));
                 JSONArray assets = json.getJSONArray("assets");
                 String foundUrl = null;
                 String foundName = null;
                 String foundDigest = "";
+                long foundSize = -1L;
                 for (int i = 0; i < assets.length(); i++) {
                     JSONObject asset = assets.getJSONObject(i);
                     String name = asset.getString("name");
@@ -1825,6 +1892,12 @@ public final class ManagerActivity extends Activity {
                         foundUrl = asset.getString("browser_download_url");
                         foundName = name;
                         foundDigest = asset.isNull("digest") ? "" : asset.optString("digest", "");
+                        foundSize = asset.optLong("size",-1);
+                        if (foundSize<=0 || foundSize>256L*1024*1024
+                                || (LauncherCatalog.requiresDigest(entry.packageName) && !SelfUpdatePolicy.validDigest(foundDigest))) {
+                            foundUrl=null;
+                            continue;
+                        }
                         break;
                     }
                 }
@@ -1834,6 +1907,7 @@ public final class ManagerActivity extends Activity {
                 final String url = foundUrl;
                 final String digest = foundDigest;
                 final String name = foundName;
+                final long size = foundSize;
                 final String tag = json.optString("tag_name", "última versão");
                 main.post(() -> {
                     latestCheckInProgress = false;
@@ -1847,9 +1921,9 @@ public final class ManagerActivity extends Activity {
                             ? "Este pacote também foi usado pelo Guard antigo. Se ele estiver instalado, confira a restauração do alarme e a assinatura antes de continuar.\n\n" : "";
                     new AlertDialog.Builder(this)
                             .setTitle(entry.label + " " + tag)
-                            .setMessage(warning + "Arquivo oficial: " + name + "\n\nDeseja baixar, validar o pacote e abrir o instalador do Fire OS?")
+                            .setMessage(warning + name + " · " + formatBytes(size) + "\n\nInstalar pelo Fire OS? Desative o HOME interno do launcher se usar o Bridge.")
                             .setNegativeButton("AGORA NÃO", (d, w) -> d.dismiss())
-                            .setPositiveButton("BAIXAR E INSTALAR", (d, w) -> downloadCatalogApk(entry, url, digest))
+                            .setPositiveButton("BAIXAR E INSTALAR", (d, w) -> downloadCatalogApk(entry, url, digest, size))
                             .show();
                 });
             } catch (Exception e) {
@@ -1862,21 +1936,18 @@ public final class ManagerActivity extends Activity {
         });
     }
 
-    private void downloadCatalogApk(LauncherCatalog.CatalogEntry entry, String url, String digest) {
+    private void downloadCatalogApk(LauncherCatalog.CatalogEntry entry, String url, String digest, long size) {
         if (packageBusy()) return;
         downloadInProgress = true;
         setGlobalNotice("Baixando " + entry.label + " " + lastReleaseTag + "…");
         workerExecutor.execute(() -> {
             HttpURLConnection c = null;
             try {
-                c = (HttpURLConnection) new URL(url).openConnection();
-                c.setConnectTimeout(20000);
-                c.setReadTimeout(90000);
-                c.setInstanceFollowRedirects(true);
-                if (c.getResponseCode() != 200) throw new Exception("Download HTTP " + c.getResponseCode());
-                if (!"https".equals(c.getURL().getProtocol())) throw new Exception("Redirecionamento inválido.");
+                c = SelfUpdate.downloadConnection(url);
+                long reported=c.getContentLengthLong();
+                if(reported>=0 && reported!=size) throw new IOException("Tamanho do APK divergente.");
                 try (InputStream in = c.getInputStream()) {
-                    publishPreparedApk(InstallerCache.stage(this, in, c.getContentLengthLong(), digest, entry.packageName));
+                    publishPreparedApk(InstallerCache.stage(this, in, size, digest, entry.packageName));
                 }
             } catch (Exception e) {
                 packageError(e);

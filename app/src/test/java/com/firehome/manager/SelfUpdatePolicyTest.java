@@ -78,6 +78,12 @@ public final class SelfUpdatePolicyTest {
             }
             rejects(() -> VerifiedApkSigner.read(invalid));
         } finally { invalid.delete(); }
+        assert checkDue(100,0,true);
+        assert !checkDue(100+SUCCESS_INTERVAL-1,100,true);
+        assert checkDue(100+SUCCESS_INTERVAL,100,true);
+        assert !checkDue(100+FAILURE_INTERVAL-1,100,false);
+        assert checkDue(100+FAILURE_INTERVAL,100,false);
+        assert checkDue(99,100,true);
         System.out.println("SelfUpdatePolicyTest: OK");
     }
 }

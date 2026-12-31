@@ -15,6 +15,11 @@ final class SelfUpdatePolicy {
     static final String API = "https://api.github.com/repos/" + REPO + "/releases?per_page=30";
     static final String CERT = "ff38e3f36cffa3498d47a8b881cb0b6cd725ac832cbcaa5f55dfb6b022d34d68";
     static final long MAX_BYTES = 16L * 1024 * 1024;
+    static final long SUCCESS_INTERVAL = 6L * 60 * 60 * 1000;
+    static final long FAILURE_INTERVAL = 15L * 60 * 1000;
+    static boolean checkDue(long now, long last, boolean success) {
+        return last <= 0 || now < last || now - last >= (success ? SUCCESS_INTERVAL : FAILURE_INTERVAL);
+    }
     private static final Pattern TAG = Pattern.compile("v(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})(?:-build\\.([1-9][0-9]{0,8}))?");
     private static final Pattern VERSION = Pattern.compile("(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})\\.(0|[1-9][0-9]{0,5})");
     private static final Pattern DIGEST = Pattern.compile("sha256:[0-9a-f]{64}");

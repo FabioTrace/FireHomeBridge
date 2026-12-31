@@ -5,8 +5,6 @@ import android.content.SharedPreferences;
 
 /** Persistent foreground-only check cache; no service, polling or notifications. */
 final class UpdateNotice {
-    static final long SUCCESS_INTERVAL = 6L * 60 * 60 * 1000;
-    static final long FAILURE_INTERVAL = 15L * 60 * 1000;
     private UpdateNotice() { }
     private static SharedPreferences prefs(Context c) {
         return c.getSharedPreferences("update_notice",Context.MODE_PRIVATE);
@@ -14,10 +12,7 @@ final class UpdateNotice {
     static boolean due(Context c, long now) {
         SharedPreferences p=prefs(c);
         return !ProductIdentity.VERSION.equals(p.getString("checked_for",""))
-                || due(now,p.getLong("attempt",0),p.getBoolean("success",false));
-    }
-    static boolean due(long now, long last, boolean success) {
-        return last<=0 || now<last || now-last >= (success?SUCCESS_INTERVAL:FAILURE_INTERVAL);
+                || SelfUpdatePolicy.checkDue(now,p.getLong("attempt",0),p.getBoolean("success",false));
     }
     static void started(Context c,long now) {
         prefs(c).edit().putString("checked_for",ProductIdentity.VERSION).putLong("attempt",now)
