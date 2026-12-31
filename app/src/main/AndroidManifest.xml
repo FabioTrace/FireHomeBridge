@@ -90,6 +90,10 @@
             </intent-filter>
         </receiver>
 
+        <receiver
+            android:name=".SelfUpdateReceiver"
+            android:exported="false" />
+
         <provider
             android:name=".ApkProvider"
             android:authorities="com.firehome.manager.apkprovider"

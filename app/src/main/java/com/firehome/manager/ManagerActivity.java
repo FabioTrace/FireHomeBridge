@@ -97,6 +97,7 @@ public final class ManagerActivity extends Activity {
     private Button selfUpdateButton;
     private boolean selfCheckRunning;
     private boolean manualUpdateRequested;
+    private boolean alternateSelfInstaller;
     private TextView homeEngineStateValue;
     private static final String SYSTEM_REVISION = "observed_system_revision";
     private boolean revisionChanged;
@@ -141,6 +142,8 @@ public final class ManagerActivity extends Activity {
 
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService workerExecutor = Executors.newSingleThreadExecutor();
+    // A slow GitHub lookup must not queue ahead of local RAM diagnostics.
+    private final ExecutorService updateExecutor = Executors.newSingleThreadExecutor();
     private SharedPreferences history;
 
     private final Map<String, LinearLayout> navButtons = new HashMap<>();
@@ -257,6 +260,7 @@ public final class ManagerActivity extends Activity {
             exportPickerOpen = state.getBoolean("exportPickerOpen");
             selfInstallerOpen = state.getBoolean("selfInstallerOpen");
             selfPermissionPending = state.getBoolean("selfPermissionPending");
+            alternateSelfInstaller = state.getBoolean("alternateSelfInstaller");
             if (exportPickerOpen) currentPage = "REGISTROS";
         }
         pendingApk = InstallerCache.restore(this);
@@ -380,6 +384,7 @@ public final class ManagerActivity extends Activity {
             Guard.refreshAlarmTuning();
         }
         resumed = true;
+        SelfUpdateSession.attach(this);
         boolean returned = installerOpen;
         boolean permission = waitingForInstallPermission;
         installerOpen = waitingForInstallPermission = false;
@@ -388,7 +393,6 @@ public final class ManagerActivity extends Activity {
         refreshDynamicStatus();
         if ("INÍCIO".equals(currentPage)) scheduleHomeRefresh();
         refreshUpdateNotice();
-        maybeCheckUpdate(false);
         if ("DESEMPENHO".equals(currentPage)) startPerformanceMonitor();
         else if ("LAUNCHERS".equals(currentPage)) showPage("LAUNCHERS");
         if (notice != null) setGlobalNotice(notice);
@@ -405,9 +409,12 @@ public final class ManagerActivity extends Activity {
                 else setGlobalNotice("Atualização não concluída. Retome pelo botão na aba Início.");
             }
         }
+        onSelfUpdateSessionChanged();
+        if (!SelfUpdateSession.active(this)) maybeCheckUpdate(false);
     }
 
     @Override protected void onPause() {
+        SelfUpdateSession.detach(this);
         resumed = false;
         super.onPause();
     }
@@ -421,6 +428,7 @@ public final class ManagerActivity extends Activity {
         out.putBoolean("exportPickerOpen", exportPickerOpen);
         out.putBoolean("selfInstallerOpen", selfInstallerOpen);
         out.putBoolean("selfPermissionPending", selfPermissionPending);
+        out.putBoolean("alternateSelfInstaller", alternateSelfInstaller);
         super.onSaveInstanceState(out);
     }
 
@@ -477,6 +485,7 @@ public final class ManagerActivity extends Activity {
         stopPerformanceMonitor();
         main.removeCallbacksAndMessages(null);
         workerExecutor.shutdownNow();
+        updateExecutor.shutdownNow();
         super.onDestroy();
     }
 
@@ -1594,7 +1603,7 @@ public final class ManagerActivity extends Activity {
     private boolean packageBusy() {
         if (!downloadInProgress && !latestCheckInProgress && !installerOpen
                 && !waitingForInstallPermission && !selfInstallerOpen && !selfPermissionPending
-                && removingPackage == null) return false;
+                && removingPackage == null && !SelfUpdateSession.active(this)) return false;
         setGlobalNotice("Aguarde a operação em andamento.");
         return true;
     }
@@ -1636,7 +1645,10 @@ public final class ManagerActivity extends Activity {
     private void packageError(Exception failure) {
         main.post(() -> {
             downloadInProgress = false;
-            if (!isDestroyed()) setGlobalNotice("Falha ao preparar APK: " + failure.getMessage());
+            if (!isDestroyed()) {
+                logEvent("Falha ao preparar APK: " + failure.getMessage());
+                setGlobalNotice("Falha ao preparar APK. Consulte Registros.");
+            }
         });
     }
 
@@ -1704,17 +1716,33 @@ public final class ManagerActivity extends Activity {
     }
 
     private void checkSelfUpdate() {
-        if (packageBusy() || !resumed) return;
+        if (!resumed) return;
+        if (SelfUpdateSession.active(this)) {
+            if (presentSelfConfirmation()) return;
+            new AlertDialog.Builder(this).setTitle("Instalação em andamento")
+                .setMessage("Se a confirmação não estiver aberta, cancele para tentar de novo.")
+                .setNegativeButton("VOLTAR",null)
+                .setPositiveButton("CANCELAR INSTALAÇÃO",(d,w) -> {
+                    try {
+                        SelfUpdateSession.cancel(this);
+                        setGlobalNotice("Instalação cancelada. APK preservado.");
+                    } catch (Exception failure) { setGlobalNotice(failure.getMessage()); }
+                }).show();
+            return;
+        }
+        if (packageBusy()) return;
         SelfUpdate.Pending pending = SelfUpdate.restore(this);
         if (pending != null) {
             new AlertDialog.Builder(this).setTitle("Atualização " + pending.version + " baixada")
-                .setMessage("Atualização pronta. Retome ou descarte.")
+                .setMessage("APK verificado. Escolha como instalar.")
                 .setNegativeButton("AGORA NÃO", null)
-                .setNeutralButton("DESCARTAR", (d,w) -> {
-                    SelfUpdate.discard(this);
-                    setGlobalNotice("Atualização baixada descartada.");
-                })
-                .setPositiveButton("RETOMAR", (d,w) -> prepareSelfInstall())
+                .setNeutralButton("OPÇÕES", (d,w) -> new AlertDialog.Builder(this)
+                    .setTitle("Opções de atualização")
+                    .setItems(new String[]{"Instalador alternativo","Descartar APK"},(dialog,which) -> {
+                        if (which==0) { alternateSelfInstaller=true; prepareSelfInstall(); }
+                        else { SelfUpdate.discard(this); setGlobalNotice("APK descartado."); }
+                    }).show())
+                .setPositiveButton("RETOMAR", (d,w) -> { alternateSelfInstaller=false; prepareSelfInstall(); })
                 .show();
             return;
         }
@@ -1744,12 +1772,14 @@ public final class ManagerActivity extends Activity {
         if (!resumed || isFinishing() || isDestroyed()) return;
         if (manual) manualUpdateRequested = true;
         if (selfCheckRunning) return;
-        if (!manual && (!UpdateNotice.due(this,System.currentTimeMillis()) || downloadInProgress || latestCheckInProgress)) return;
+        if (!manual && (BridgeState.isPaused(this) || !UpdateNotice.due(this,System.currentTimeMillis())
+                || downloadInProgress || latestCheckInProgress || selfInstallerOpen || selfPermissionPending
+                || SelfUpdateSession.active(this))) return;
         selfCheckRunning = true;
         UpdateNotice.started(this,System.currentTimeMillis());
         refreshUpdateNotice();
         if (manual) setGlobalNotice("Verificando atualização…");
-        workerExecutor.execute(() -> {
+        updateExecutor.execute(() -> {
             SelfUpdatePolicy.Release found=null;
             String error=null;
             try {
@@ -1785,6 +1815,7 @@ public final class ManagerActivity extends Activity {
 
     private void downloadSelfUpdate(SelfUpdatePolicy.Release release) {
         if (packageBusy() || !resumed) return;
+        alternateSelfInstaller=false;
         downloadInProgress = true;
         setGlobalNotice("Baixando e verificando Fire Home Bridge " + release.version + "…");
         workerExecutor.execute(() -> {
@@ -1832,6 +1863,29 @@ public final class ManagerActivity extends Activity {
             }
             return;
         }
+        if (!alternateSelfInstaller) {
+            downloadInProgress=true;
+            setGlobalNotice("Preparando instalação…");
+            updateExecutor.execute(() -> {
+                try {
+                    SelfUpdateSession.stage(getApplicationContext(),pending);
+                    main.post(() -> {
+                        downloadInProgress=false;
+                        if (!isDestroyed() && !isFinishing()) onSelfUpdateSessionChanged();
+                    });
+                } catch (Exception failure) {
+                    main.post(() -> {
+                        downloadInProgress=false;
+                        if (!isDestroyed() && !isFinishing()) {
+                            logEvent("Sessão de atualização: " + failure.getMessage());
+                            setGlobalNotice("Não foi possível preparar a instalação. Use Opções para tentar outro instalador.");
+                        }
+                    });
+                }
+            });
+            return;
+        }
+        alternateSelfInstaller=false;
         try {
             Uri uri = Uri.parse("content://" + getPackageName() + ".apkprovider/self-update/" + Uri.encode(pending.file.getName()));
             Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive");
@@ -1849,6 +1903,33 @@ public final class ManagerActivity extends Activity {
         } catch (Exception unavailable) {
             selfInstallerOpen = false;
             setGlobalNotice("Instalador indisponível. Retome a atualização quando quiser.");
+        }
+    }
+
+    private boolean presentSelfConfirmation() {
+        if (!resumed || isFinishing() || isDestroyed() || !"INÍCIO".equals(currentPage)) return false;
+        Intent confirmation=SelfUpdateSession.takeConfirmation(this);
+        if (confirmation==null) return false;
+        try {
+            startActivity(confirmation);
+            return true;
+        } catch (RuntimeException unavailable) {
+            logEvent("Confirmação de atualização indisponível.");
+            setGlobalNotice("Cancele e tente o instalador alternativo.");
+            return true;
+        }
+    }
+
+    void onSelfUpdateSessionChanged() {
+        if (!resumed || isFinishing() || isDestroyed()) return;
+        String result=SelfUpdateSession.takeResult(this);
+        if (result!=null) {
+            logEvent(result);
+            setGlobalNotice(result);
+        } else if (presentSelfConfirmation()) {
+            setGlobalNotice("Confirme a atualização no Fire OS.");
+        } else if (SelfUpdateSession.active(this)) {
+            setGlobalNotice("Instalação pendente. Confira em Início.");
         }
     }
 
