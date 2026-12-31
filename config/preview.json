@@ -1,10 +1,10 @@
 {
-  "version": "4.0.8",
-  "run": 52940915783,
-  "commit": "1cf5208cec697d7ba890f0d8663087cbc26739e037c069ddf269397efabb8af4",
-  "artifact": 18320425815,
-  "archive_sha256": "7978672b53b0480fc247b017052f9a74c2c127bf36f1aa02cfaa8139fd206890",
-  "apk_sha256": "2d911aad02ced0fd7718948b96ab01394c466af3a160b7540371d184e539b2ad",
-  "installer_sha256": "5d7a183bc44d5face4beab36161a8673c763fd2e10aa1803f6824e1a61e84313",
-  "publish": false
+  "version": "4.0.9",
+  "run": 52943276656,
+  "commit": "92dc917be196cea6892d31b3e63897d2df1e234382524d106cdb87ac770d8dd6",
+  "artifact": 18319134584,
+  "archive_sha256": "5c1d60270c6a9d9ae4fe8d4159d55a4ad143f04079301c597e0c789664cb29b3",
+  "apk_sha256": "cdf9410f0a19efe4d0ec93ce080bce4a51fc39ec0867db8c784f62d6c151f0ea",
+  "installer_sha256": "8229d16470c19a2f06985324776b623fbe1aae454e153dac3e650aacc6291f91",
+  "publish": true
 }
