@@ -1,5 +1,13 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.6 · código 49
+
+Revisão de estabilidade baseada na prévia 4.0.5. Não alterar o pacote, a chave, as permissões, os limites de RAM calibrados nem a primeira tentativa rápida da API 28. Prioridades: HOME repetido sem retorno à Amazon, ausência de reaberturas e rollback involuntário, memória disponível sustentada, três apps recentes protegidos e operações de launchers consistentes.
+
+A validação no aparelho deve comparar a candidata com a referência 4.0.0 e a prévia 4.0.5: HOME isolado a partir de outro app, sequência rápida, navegação no launcher e seleção imediata, observação de eventos tardios, RAM disponível/PSS e retomada de apps, instalação/remoção de um launcher secundário e persistência após reinício. Não usar contagens de solicitações de encerramento como prova de ganho de RAM.
+
+Revisão adicional: confirmar o estado recente antes de repetir, não atrasar a primeira abertura, preservar a distinção entre janela de HOME e janela de outro componente Amazon, não reutilizar a mesma evidência em sinais de origens distintas e liberar avaliações de RAM por conclusão do trabalhador, sem polling. As flags da atividade, a calibração e a proteção dos três recentes permanecem conservadoras até a comparação física. O Android ainda pode encerrar processos por conta própria.
+
 **29/12/2026 · Prévia 4.0.5 · Código 48**
 
 A [compilação 29](https://github.com/FabioTrace/FireHomeBridge/releases/tag/v4.0.5-build.29) protege os três apps mais recentes, evita reaberturas durante a navegação e confere as alterações no catálogo de launchers. A [validação física acumulada](VALIDACAO.md) e a aprovação da versão estável continuam pendentes.

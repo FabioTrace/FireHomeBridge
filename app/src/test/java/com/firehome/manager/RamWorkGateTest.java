@@ -46,6 +46,33 @@ public final class RamWorkGateTest {
         assert work.beginManual(work.snapshot(), 8119) == -1;
         assert work.beginManual(work.snapshot(), 8120) >= 0;
 
+        RamWorkGate deferred = new RamWorkGate();
+        long running = deferred.reserve(100);
+        assert deferred.beginAuto(running);
+        assert deferred.reserve(101) < 0;
+        long snapshot = deferred.snapshot();
+        assert deferred.deferDelay(snapshot, 101) == RamWorkGate.WAIT_FOR_RELEASE;
+        assert deferred.deferDelay(snapshot, 102) == -1;
+        assert !deferred.consumeDeferred(snapshot); // worker still running after arbitrary delay
+        assert deferred.deferredDelay(snapshot, 8000) == -1;
+        assert deferred.release(running) == snapshot;
+        assert deferred.deferredDelay(snapshot, 8100) == 0;
+        assert deferred.consumeDeferred(snapshot);
+        assert !deferred.consumeDeferred(snapshot);
+        long reserved = deferred.reserve(8200);
+        assert deferred.beginAuto(reserved);
+        deferred.sent(reserved, 12200);
+        assert deferred.release(reserved) == -1;
+        snapshot = deferred.snapshot();
+        assert deferred.deferDelay(snapshot, 8300) == 3950;
+        deferred.navigationChanged(true);
+        deferred.navigationChanged(false);
+        assert !deferred.consumeDeferred(snapshot);
+        long newSnapshot = deferred.snapshot();
+        assert deferred.deferDelay(newSnapshot, 8400) == 3850;
+        assert deferred.reserve(12250) == newSnapshot; // newer evaluation supersedes old deferral
+        assert !deferred.consumeDeferred(newSnapshot);
+
         RamDecisions decisions = new RamDecisions();
         decisions.record("HOME", RamDecisions.Reason.NORMAL);
         decisions.record("HOME", RamDecisions.Reason.NORMAL);

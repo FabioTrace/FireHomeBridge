@@ -2,11 +2,13 @@ package com.firehome.manager;
 
 /** One cleanup at a time across both workers. Locks never cover Binder or Android calls. */
 final class RamWorkGate {
+    static final long WAIT_FOR_RELEASE = -2L;
     private long generation;
     private long running = -1L;
     private long verifyUntil;
     private boolean navigating;
     private boolean scheduled;
+    private boolean deferred;
     private int cancelled, busy, duringHome;
 
     synchronized void navigationChanged(boolean active) {
@@ -18,6 +20,7 @@ final class RamWorkGate {
         if (scheduled || running == generation) cancelled++;
         generation++;
         scheduled = false;
+        deferred = false;
     }
 
     synchronized long reserve(long now) {
@@ -30,7 +33,27 @@ final class RamWorkGate {
             return -1L;
         }
         scheduled = true;
+        deferred = false;
         return generation;
+    }
+
+    // One deferred evaluation may follow an active worker or its verification.
+    // Invalidation drops it, so it cannot survive a real app switch.
+    synchronized long deferDelay(long ticket, long now) {
+        if (!current(ticket) || scheduled || deferred || (running < 0 && now >= verifyUntil)) return -1L;
+        deferred = true;
+        return running >= 0L ? WAIT_FOR_RELEASE : Math.max(0L, verifyUntil - now + 50L);
+    }
+
+    synchronized long deferredDelay(long ticket, long now) {
+        if (!deferred || !current(ticket) || scheduled || running >= 0L) return -1L;
+        return Math.max(0L, verifyUntil - now + 50L);
+    }
+
+    synchronized boolean consumeDeferred(long ticket) {
+        if (!deferred || !current(ticket) || scheduled || running >= 0L) return false;
+        deferred = false;
+        return true;
     }
 
     synchronized boolean beginAuto(long ticket) {
@@ -52,8 +75,10 @@ final class RamWorkGate {
         if (ticket == running && ticket >= 0) verifyUntil = Math.max(verifyUntil, until);
     }
 
-    synchronized void release(long ticket) {
-        if (ticket == running) running = -1L;
+    synchronized long release(long ticket) {
+        if (ticket != running || running < 0L) return -1L;
+        running = -1L;
+        return deferred && !navigating && !scheduled ? generation : -1L;
     }
 
     synchronized long snapshot() { return navigating ? -1L : generation; }

@@ -461,7 +461,8 @@ public final class ManagerActivity extends Activity {
             if (!benchmarkRunning) releaseUiResources();
         }
         if (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_MODERATE
-                && !waitingForInstallPermission && !benchmarkRunning && !isFinishing()) {
+                && !waitingForInstallPermission && !installerOpen && removingPackage == null
+                && !downloadInProgress && !latestCheckInProgress && !benchmarkRunning && !isFinishing()) {
             finish();
         }
     }
@@ -2481,7 +2482,7 @@ public final class ManagerActivity extends Activity {
             } catch (RuntimeException unavailable) {
                 manualStatus(runId, "Limpeza interrompida. Dados do sistema indisponíveis.");
             } finally {
-                RamGuardian.endManual(navigation);
+                RamGuardian.endManual(this, navigation);
             }
         });
     }

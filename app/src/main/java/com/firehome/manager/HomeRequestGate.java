@@ -11,6 +11,7 @@ final class HomeRequestGate {
     enum SignalKind {
         EARLY,
         WINDOW,
+        CONFIRMED_WINDOW,
         RECOVERY
     }
 
@@ -64,11 +65,10 @@ final class HomeRequestGate {
             return true;
         }
 
-        if (kind == SignalKind.WINDOW) {
+        if (kind == SignalKind.WINDOW || kind == SignalKind.CONFIRMED_WINDOW) {
             // In READ_LOGS mode, the Amazon window is usually a trailing consequence of the
             // earlier signal. Ignore it for a bounded interval without changing lastEarly.
-            if (lastEarlyAccepted > 0L && now >= lastEarlyAccepted
-                    && now - lastEarlyAccepted < EARLY_WINDOW_TRAILING_SUPPRESSION_MS) {
+            if (kind == SignalKind.WINDOW && trailingWindow(now)) {
                 trailing++;
                 return false;
             }
@@ -84,6 +84,11 @@ final class HomeRequestGate {
         }
 
         return false;
+    }
+
+    synchronized boolean trailingWindow(long now) {
+        return lastEarlyAccepted > 0L && now >= lastEarlyAccepted
+                && now - lastEarlyAccepted < EARLY_WINDOW_TRAILING_SUPPRESSION_MS;
     }
 
     synchronized String summary() {
