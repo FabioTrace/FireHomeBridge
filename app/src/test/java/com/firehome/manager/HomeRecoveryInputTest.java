@@ -6,16 +6,21 @@ import static com.firehome.manager.HomeRequestGate.SignalKind.*;
 public final class HomeRecoveryInputTest {
     public static void main(String[] args) {
         HomeForegroundMemo memo = new HomeForegroundMemo();
-        assert !memo.allowRescue(1000);
         assert !memo.checkClock(50000, 1000);
         assert memo.record(LAUNCHER, 50000);
         assert memo.launcherSince(49999) && !memo.launcherSince(50001);
         assert memo.record(AMAZON_HOME, 50200);
         assert !memo.record(LAUNCHER, 50199); // late UsageEvents must not hide Amazon
         assert !memo.record(UNKNOWN, 50300);
-        assert memo.amazon() && memo.allowRescue(1300);
-        memo.rescue(1300);
-        assert !memo.allowRescue(1749) && memo.allowRescue(1750);
+        assert memo.amazon();
+        assert HomeInputRecovery.replace(true,true,true,false,false,true);
+        assert HomeInputRecovery.replace(true,false,true,false,false,true);
+        assert !HomeInputRecovery.replace(false,false,true,false,true,true);
+        assert !HomeInputRecovery.replace(true,true,true,false,true,false);
+        assert !HomeInputRecovery.replace(true,true,true,true,true,true);
+        assert HomeInputRecovery.replace(true,true,false,false,true,true);
+        assert !HomeInputRecovery.replace(true,false,false,false,true,true);
+        assert !HomeInputRecovery.replace(true,true,false,false,false,true);
         HomeRetryEvidence evidence = new HomeRetryEvidence();
         evidence.attempted(1000, 50000);
         assert !evidence.newInput(50050, 1400, 50400);
@@ -34,9 +39,9 @@ public final class HomeRecoveryInputTest {
         assert h.request(2501, 51501, EARLY, false, true);
         h.interrupt();
         assert memo.record(LAUNCHER, 50600);
-        assert !memo.allowRescue(5000);
+        assert !memo.amazon();
         assert !memo.record(AMAZON_HOME, 50600);
-        assert memo.record(OTHER, 50700) && !memo.allowRescue(6000);
+        assert memo.record(OTHER, 50700) && !memo.amazon();
         assert !memo.checkClock(51000, 2000);
         assert memo.checkClock(41000, 3000); // backward wall clock change
         assert memo.top() == UNKNOWN && memo.record(AMAZON_HOME, 41000);
