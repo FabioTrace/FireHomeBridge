@@ -23,6 +23,15 @@ final class HomeRetryEvidence {
         return Math.max(0L, CONFIRM_MS - (now - attemptAt));
     }
 
+    // A new user signal is distinct from a retry of the preceding dispatch.
+    // Check the event time, not just when a delayed broadcast was received.
+    boolean newInput(long signalWall, long now, long wall) {
+        return attemptAt >= 0L && remaining(now) == 0L && now >= attemptAt
+                && Math.abs((wall - attemptWall) - (now - attemptAt)) < 1000L
+                && signalWall >= attemptWall + CONFIRM_MS
+                && signalWall <= wall && wall - signalWall <= 3000L;
+    }
+
     void window(long eventWall, long now) {
         if (eventWall > consumedWall && eventWall > windowWall && now >= 0L) {
             windowWall = eventWall;

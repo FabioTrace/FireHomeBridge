@@ -17,6 +17,12 @@ Registre a versão, o código, o commit e o modelo testado. Não publique dados 
 5. Somente com um launcher secundário de teste, confira cancelamento e retomada de instalação e o retorno após remoção cancelada ou confirmada. Preserve o launcher principal. Se não houver pacote de teste, registre a pendência.
 6. Pause o mecanismo pelo app. Verifique a restauração do estado original do alarme quando aplicável. Só então reative e confira o comportamento após reiniciar o aparelho.
 
+## Verificação da 4.0.7
+
+- Na barra de abas, esquerda/direita deve abrir a aba imediatamente sem OK. Dentro de um cartão, as setas não podem trocar de aba. Verifique também a volta do foco à barra.
+- Se HOME repetido deixar a Amazon visível, aguarde a transição e pressione HOME mais uma vez. Registre se volta para o destino. Reproduza o glitch com um toque dentro do Projectivy e navegue sem demora.
+- Abra Registros, selecione Exportar registros (.TXT) e copie por ADB o arquivo /sdcard/Android/data/com.firehome.manager/files/FireHomeBridge-registros.txt (API 28). Alternativamente use Salvar como, se houver seletor de documentos. Confira que o arquivo tem histórico, eventos HOME/RAM e leitura de memória. Envie de forma privada após revisão; não reinicie o app antes de exportar a sessão.
+
 ## Se houver falha
 
 Evite limpar dados, desinstalar ou forçar parada durante uma restauração pendente. Preserve o registro local e verifique as permissões. Uma correção distribuída deve usar a chave original e um código de versão superior. A versão anterior pode não aceitar instalação por cima da nova.
