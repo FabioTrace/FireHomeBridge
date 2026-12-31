@@ -73,6 +73,23 @@ public final class LauncherCatalogTest {
         assertTrue(parsed.size() == 1 && "org.custom.tv.Home".equals(parsed.get(0).defaultActivity),
                 "Custom launcher serialization round-trip works");
 
+        assertTrue(builtin.size() >= 10, "Expanded catalogue");
+        String[][] official = {
+            {"com.luncher.launcher","luncher-v1.0.0.apk"},
+            {"tv.glass.launcher","GlassLauncher.apk"},
+            {"io.github.endafk.tvlauncher","tv-launcher.apk"},
+            {"io.github.margantcovka.tvlauncher","tv-launcher.apk"},
+            {"com.leanbitlab.ltvL","LTvLauncher-universal-release.apk"},
+            {"com.omeda.arc","arclauncher.apk"}
+        };
+        for (String[] pair:official) {
+            LauncherCatalog.CatalogEntry entry=LauncherCatalog.findBuiltIn(pair[0]);
+            assertTrue(entry!=null && entry.hasOfficialUpdateFeed() && LauncherCatalog.requiresDigest(pair[0])
+                && LauncherCatalog.matchesReleaseAsset(pair[1],entry.assetKeyword),"Official feed "+pair[0]);
+        }
+        assertFalse(LauncherCatalog.matchesReleaseAsset("luncher-v1.0.0-debug.apk","luncher-v"),"No debug assets");
+        assertFalse(LauncherCatalog.matchesReleaseAsset("arclauncher-1.3.0-arm64-v8a.apk","=arclauncher.apk"),"Only universal");
+        assertTrue(LauncherCatalog.minimumSdk("tv.glass.launcher")==26,"Compatibility");
         System.out.println("LauncherCatalogTest: OK");
     }
 

@@ -59,6 +59,25 @@ public final class SelfUpdatePolicyTest {
         rejects(() -> copyVerified(new ByteArrayInputStream(data),null,3,hash));
         rejects(() -> copyVerified(new ByteArrayInputStream(data),null,5,hash));
         rejects(() -> copyVerified(new ByteArrayInputStream(data),null,4,"sha256:"+CERT));
+        assert platformSigners(correct,null)==correct;
+        assert platformSigners(null,correct)==correct;
+        assert platformSigners(new String[0],correct)==correct;
+        assert platformSigners(null,null)==null;
+        assert platformSigners(wrong,null)==wrong;
+        rejects(() -> platformSigners(wrong,correct));
+        rejects(() -> platformSigners(correct,wrong));
+        rejects(() -> platformSigners(new String[]{CERT,CERT},correct));
+        // The independent verifier must never treat an ordinary zip as signed.
+        java.io.File invalid=java.io.File.createTempFile("unsigned-", ".apk");
+        try {
+            try (java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(invalid))) {
+                zip.putNextEntry(new java.util.zip.ZipEntry("AndroidManifest.xml"));
+                zip.write(data); zip.closeEntry();
+                zip.putNextEntry(new java.util.zip.ZipEntry("classes.dex"));
+                zip.write(data); zip.closeEntry();
+            }
+            rejects(() -> VerifiedApkSigner.read(invalid));
+        } finally { invalid.delete(); }
         System.out.println("SelfUpdatePolicyTest: OK");
     }
 }

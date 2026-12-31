@@ -90,6 +90,15 @@ final class SelfUpdatePolicy {
             throw new IOException("Certificado de assinatura diferente do original.");
     }
 
+    // Missing platform metadata is not a mismatch. Contradictory evidence is.
+    static String[] platformSigners(String[] modern, String[] legacy) throws IOException {
+        boolean hasModern = modern != null && modern.length > 0;
+        boolean hasLegacy = legacy != null && legacy.length > 0;
+        if (hasModern && hasLegacy && (!originalSigner(modern) || !originalSigner(legacy)))
+            throw new IOException("Certificados divergentes na leitura do Android.");
+        return hasModern ? modern : hasLegacy ? legacy : null;
+    }
+
     static boolean originalSigner(String[] digests) {
         return digests != null && digests.length == 1 && CERT.equals(digests[0]);
     }

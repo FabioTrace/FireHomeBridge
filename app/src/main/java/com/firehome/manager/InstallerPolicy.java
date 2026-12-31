@@ -33,9 +33,10 @@ final class InstallerPolicy {
         int n;
         while ((n = in.read(buf)) != -1) {
             if (Thread.currentThread().isInterrupted()) throw new IOException("Operação interrompida.");
+            bytes += n;
+            if (length >= 0 && bytes > length) throw new IOException("Arquivo maior que o anunciado.");
             out.write(buf, 0, n);
             if (sha != null) sha.update(buf, 0, n);
-            bytes += n;
         }
         if (bytes == 0 || (length >= 0 && bytes != length)) throw new IOException("Arquivo vazio ou incompleto.");
         if (sha != null) {

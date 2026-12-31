@@ -30,6 +30,12 @@
         <package android:name="com.wolf.firelauncher" />
         <package android:name="me.efesser.flauncher" />
         <package android:name="tv.dumbtv.home" />
+        <package android:name="com.luncher.launcher" />
+        <package android:name="tv.glass.launcher" />
+        <package android:name="io.github.endafk.tvlauncher" />
+        <package android:name="io.github.margantcovka.tvlauncher" />
+        <package android:name="com.leanbitlab.ltvL" />
+        <package android:name="com.omeda.arc" />
     </queries>
 
     <permission
@@ -48,7 +54,7 @@
             android:name=".ManagerActivity"
             android:exported="true"
             android:launchMode="singleTop"
-            android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
+            android:theme="@style/BridgeTheme"
             android:screenOrientation="unspecified"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize">
             <intent-filter>
