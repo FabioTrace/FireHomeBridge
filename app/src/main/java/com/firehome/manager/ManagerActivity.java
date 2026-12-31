@@ -75,17 +75,19 @@ public final class ManagerActivity extends Activity {
     private static final int REQ_PICK_APK = 4102;
     private static final String APP_VERSION = ProductIdentity.VERSION;
 
-    private static final int BG = 0xFF070C14;
-    private static final int PANEL = 0xFF0F1826;
-    private static final int PANEL_ALT = 0xFF162336;
-    private static final int PANEL_FOCUS = 0xFF1A3550;
-    private static final int BORDER = 0xFF21324B;
-    private static final int ACCENT = 0xFF38BDF8;
-    private static final int TEXT = 0xFFF8FAFC;
-    private static final int MUTED = 0xFF9FB2C9;
-    private static final int OK = 0xFF34D399;
-    private static final int WARN = 0xFFFBBF24;
-    private static final int CRIT = 0xFFF87171;
+    private static final int BG = 0xFF101418;
+    private static final int PANEL = 0xFF1B2228;
+    private static final int PANEL_ALT = 0xFF273138;
+    private static final int PANEL_FOCUS = 0xFF8CE8D2;
+    private static final int BORDER = 0xFF35434B;
+    private static final int ACCENT = 0xFF8CE8D2;
+    private static final int TEXT = 0xFFF4F7F8;
+    private static final int MUTED = 0xFFB4C0C8;
+    private static final int OK = 0xFF8CE8D2;
+    private static final int WARN = 0xFFFFCF87;
+    private static final int CRIT = 0xFFFFA3A0;
+    private static final int INK = 0xFF102823;
+    private static final int PRIMARY_BG = 0xFF284A43;
 
     private static final String[] PAGES = {"INÍCIO", "LAUNCHERS", "DESEMPENHO", "CONFIGURAÇÕES", "REGISTROS"};
 
@@ -720,11 +722,11 @@ public final class ManagerActivity extends Activity {
 
         LinearLayout titleWrap = new LinearLayout(this);
         titleWrap.setOrientation(LinearLayout.VERTICAL);
-        TextView brand = text(ProductIdentity.NAME, portrait ? 17 : 21, TEXT, true);
+        TextView brand = text(ProductIdentity.NAME, portrait ? 18 : 23, TEXT, true);
         // Let the header title wrap on narrow TV resolutions instead of clipping.
         titleWrap.addView(brand);
         LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
-        headerSubtitle = text("Launchers · HOME · desempenho · Alvo: " + active.label, 11, MUTED, false);
+        headerSubtitle = text("HOME · " + active.label, 11, MUTED, false);
         headerSubtitle.setSingleLine(false);
         titleWrap.addView(headerSubtitle);
         header.addView(titleWrap, new LinearLayout.LayoutParams(0, -2, 1));
@@ -744,6 +746,8 @@ public final class ManagerActivity extends Activity {
         final int scrollId = 2001;
         scroll.setId(scrollId);
         scroll.setFillViewport(true);
+        scroll.setClipToPadding(false);
+        scroll.setVerticalScrollBarEnabled(false);
 
         final int[] navIds = { 1001, 1002, 1003, 1004, 1005 };
         LinearLayout navWrapper = new LinearLayout(this);
@@ -788,6 +792,8 @@ public final class ManagerActivity extends Activity {
                 navWrapper.addView(row, new LinearLayout.LayoutParams(-1, -2));
             }
         }
+        navWrapper.setPadding(dp(4), dp(4), dp(4), dp(4));
+        navWrapper.setBackground(panelDrawable(PANEL, BORDER, 0, 18));
         root.addView(navWrapper, navWrapLp);
 
         pageContent = new LinearLayout(this);
@@ -821,7 +827,8 @@ public final class ManagerActivity extends Activity {
         t.setText(value);
         t.setTextSize(size);
         t.setTextColor(color);
-        if (bold) t.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
+        t.setTypeface(Typeface.create(bold ? "sans-serif-medium" : "sans-serif", Typeface.NORMAL));
+        t.setLineSpacing(dp(1),1.0f);
         t.setGravity(Gravity.CENTER_VERTICAL);
         return t;
     }
@@ -902,14 +909,12 @@ public final class ManagerActivity extends Activity {
         TextView label = navLabels.get(page);
         if (item == null || icon == null || label == null) return;
         boolean active = page.equals(currentPage);
-        int bg = focused ? PANEL_FOCUS : (active ? 0xFF15304A : PANEL_ALT);
-        int stroke = focused ? ACCENT : (active ? 0xFF2F7CA6 : BORDER);
-        int strokeWidth = focused ? 3 : (active ? 2 : 1);
-        item.setBackground(panelDrawable(bg, stroke, strokeWidth, 12));
-        int iconTint = focused ? TEXT : (active ? ACCENT : MUTED);
+        int bg = focused ? PANEL_FOCUS : (active ? PRIMARY_BG : PANEL);
+        item.setBackground(panelDrawable(bg, ACCENT, 0, 14));
+        int iconTint = focused ? INK : (active ? ACCENT : MUTED);
         Drawable d = resolveVectorIcon(iconNameForPage(page), fallbackIconForPage(page), iconTint);
         if (d != null) icon.setImageDrawable(d);
-        label.setTextColor(focused || active ? TEXT : MUTED);
+        label.setTextColor(focused ? INK : active ? TEXT : MUTED);
     }
 
     private void refreshNavStyles() {
@@ -935,7 +940,9 @@ public final class ManagerActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setTextColor(TEXT);
-        b.setTextSize(compact ? 11 : 13);
+        b.setTextSize(compact ? 12 : 14);
+        b.setTypeface(Typeface.create("sans-serif-medium",Typeface.NORMAL));
+        b.setLetterSpacing(0);
         b.setAllCaps(false);
         b.setSingleLine(false);
         b.setGravity(Gravity.CENTER);
@@ -958,17 +965,18 @@ public final class ManagerActivity extends Activity {
 
     private void styleActionButton(Button b, boolean focused) {
         boolean primary = Boolean.TRUE.equals(b.getTag());
-        int bg = focused ? PANEL_FOCUS : (primary ? 0xFF124666 : PANEL_ALT);
-        int stroke = focused ? ACCENT : (primary ? 0xFF2D88B8 : BORDER);
-        int strokeWidth = focused ? 3 : (primary ? 2 : 1);
-        b.setBackground(panelDrawable(bg, stroke, strokeWidth, 12));
+        int bg = focused ? PANEL_FOCUS : (primary ? PRIMARY_BG : PANEL_ALT);
+        b.setBackground(panelDrawable(bg, ACCENT, 0, 14));
+        b.setTextColor(focused ? INK : TEXT);
+        for (Drawable icon : b.getCompoundDrawables())
+            if (icon != null) icon.setColorFilter(focused ? INK : ACCENT, PorterDuff.Mode.SRC_IN);
     }
 
     private LinearLayout card() {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
-        c.setBackground(panelDrawable(PANEL, BORDER, 1, 14));
+        c.setBackground(panelDrawable(PANEL, BORDER, 0, 20));
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
         lp.bottomMargin = dp(12);
         pageContent.addView(c, lp);
@@ -977,7 +985,7 @@ public final class ManagerActivity extends Activity {
 
     private void addDivider(LinearLayout box) {
         View v = new View(this);
-        v.setBackgroundColor(0xFF1E2E46);
+        v.setBackgroundColor(BORDER);
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, dp(1));
         lp.topMargin = dp(12);
         lp.bottomMargin = dp(10);
@@ -997,8 +1005,8 @@ public final class ManagerActivity extends Activity {
             valLp.topMargin = dp(2);
             row.addView(v, valLp);
         } else {
-            row.addView(l, new LinearLayout.LayoutParams(dp(190), -2));
-            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 1);
+            row.addView(l, new LinearLayout.LayoutParams(0, -2, 0.46f));
+            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 0.54f);
             valLp.leftMargin = dp(8);
             row.addView(v, valLp);
         }
@@ -1021,8 +1029,8 @@ public final class ManagerActivity extends Activity {
             valLp.topMargin = dp(2);
             row.addView(value, valLp);
         } else {
-            row.addView(l, new LinearLayout.LayoutParams(dp(205), -2));
-            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 1);
+            row.addView(l, new LinearLayout.LayoutParams(0, -2, 0.46f));
+            LinearLayout.LayoutParams valLp = new LinearLayout.LayoutParams(0, -2, 0.54f);
             valLp.leftMargin = dp(8);
             row.addView(value, valLp);
         }
@@ -1060,7 +1068,7 @@ public final class ManagerActivity extends Activity {
         refreshNavStyles();
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
-            headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
+            headerSubtitle.setText("HOME · " + active.label);
         }
         selfUpdateButton = null;
         homeEngineStateValue = null;
@@ -1121,7 +1129,7 @@ public final class ManagerActivity extends Activity {
         if (alarmStateValue != null) alarmStateValue.setText(alarmState());
         if (headerSubtitle != null) {
             LauncherCatalog.Target active = LauncherController.getActiveTarget(this);
-            headerSubtitle.setText("Launchers · HOME · desempenho · Alvo: " + active.label);
+            headerSubtitle.setText("HOME · " + active.label);
         }
         if ("INÍCIO".equals(currentPage)) {
             if (homeEngineStateValue != null) homeEngineStateValue.setText(homeEngineState());
@@ -1141,17 +1149,19 @@ public final class ManagerActivity extends Activity {
         LinearLayout c = new LinearLayout(this);
         c.setOrientation(LinearLayout.VERTICAL);
         c.setPadding(dp(18), dp(16), dp(18), dp(16));
-        c.setBackground(panelDrawable(PANEL, BORDER, 1, 14));
+        c.setBackground(panelDrawable(PANEL, BORDER, 0, 20));
         return c;
     }
 
     private void addCardHeader(LinearLayout box, String kicker, String title) {
-        TextView k = text(kicker.toUpperCase(Locale.US), 10, ACCENT, true);
-        box.addView(k);
-        TextView t = text(title, 15, TEXT, true);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
-        lp.topMargin = dp(2);
-        box.addView(t, lp);
+        TextView t = text(title, 17, TEXT, true);
+        box.addView(t, new LinearLayout.LayoutParams(-1, -2));
+        if (!title.equalsIgnoreCase(kicker) && !title.toLowerCase(Locale.ROOT).contains(kicker.toLowerCase(Locale.ROOT))) {
+            TextView k = text(kicker, 11, MUTED, false);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, -2);
+            lp.topMargin = dp(2);
+            box.addView(k, lp);
+        }
     }
 
     private void toggleGlobalPause() {
@@ -1181,7 +1191,7 @@ public final class ManagerActivity extends Activity {
         LauncherCatalog.Target fallback = LauncherController.getFallbackTarget(this);
 
         LinearLayout hero = card();
-        TextView headline = text(resolved == null ? "Tela inicial da Amazon" : resolved.label, portraitTitleSize(), TEXT, true);
+        TextView headline = text(resolved == null ? "Tela inicial da Amazon" : resolved.label, portrait ? 22 : 26, TEXT, true);
         hero.addView(headline);
         TextView desc = text(
                 BridgeState.isPaused(this) ? "Bridge pausado" : (BridgeState.homeEnabled(this) ? "Launcher HOME" : "HOME desativado"),
@@ -1236,27 +1246,16 @@ public final class ManagerActivity extends Activity {
         if (!portrait) openLp.rightMargin = dp(6);
         heroActions.addView(openBtn, openLp);
 
-        Button launchersBtn = actionButton("Trocar launcher", false);
-        launchersBtn.setOnClickListener(v -> showPage("LAUNCHERS"));
-        LinearLayout.LayoutParams lLp = portrait
-                ? new LinearLayout.LayoutParams(-1, -2)
-                : new LinearLayout.LayoutParams(0, -2, 1);
-        if (portrait) lLp.topMargin = dp(8);
-        else { lLp.leftMargin = dp(4); lLp.rightMargin = dp(4); }
-        heroActions.addView(launchersBtn, lLp);
-
-        Button perfBtn = actionButton("Gerenciar RAM", false);
-        perfBtn.setOnClickListener(v -> showPage("DESEMPENHO"));
-        LinearLayout.LayoutParams perfLp = portrait
-                ? new LinearLayout.LayoutParams(-1, -2)
-                : new LinearLayout.LayoutParams(0, -2, 1);
-        if (portrait) perfLp.topMargin = dp(8);
-        else perfLp.leftMargin = dp(6);
-        heroActions.addView(perfBtn, perfLp);
-        hero.addView(heroActions);
-        Button pauseButton = addButton(hero, BridgeState.isPaused(this) ? "Retomar Bridge" : "Pausar Bridge",
-                this::toggleGlobalPause, true);
+        Button pauseButton = actionButton(BridgeState.isPaused(this) ? "Retomar Bridge" : "Pausar Bridge", false);
+        pauseButton.setTag(Boolean.TRUE);
+        styleActionButton(pauseButton,false);
         pauseButton.setId(3001);
+        pauseButton.setOnClickListener(v -> toggleGlobalPause());
+        LinearLayout.LayoutParams pauseLp = portrait ? new LinearLayout.LayoutParams(-1, -2)
+                : new LinearLayout.LayoutParams(0, -2, 1);
+        if (portrait) pauseLp.topMargin = dp(8); else pauseLp.leftMargin = dp(6);
+        heroActions.addView(pauseButton, pauseLp);
+        hero.addView(heroActions);
         selfUpdateButton = addButton(hero, "Verificar atualização", this::checkSelfUpdate, false);
         refreshUpdateNotice();
 
@@ -1403,7 +1402,7 @@ public final class ManagerActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.VERTICAL);
         row.setPadding(dp(14), dp(12), dp(14), dp(12));
-        row.setBackground(panelDrawable(isActive ? 0xFF11263B : PANEL_ALT, isActive ? ACCENT : BORDER, isActive ? 2 : 1, 12));
+        row.setBackground(panelDrawable(isActive ? PRIMARY_BG : PANEL_ALT, ACCENT, isActive ? 1 : 0, 16));
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
         rowLp.topMargin = dp(10);
         parent.addView(row, rowLp);
@@ -1733,7 +1732,7 @@ public final class ManagerActivity extends Activity {
         if (headerVersion != null) {
             headerVersion.setText(release == null ? "v" + APP_VERSION : "Nova versão · " + release.version);
             headerVersion.setTextColor(release == null ? MUTED : ACCENT);
-            headerVersion.setBackground(panelDrawable(release == null ? PANEL_ALT : 0xFF284A43,BORDER,0,20));
+            headerVersion.setBackground(panelDrawable(release == null ? PANEL_ALT : PRIMARY_BG,BORDER,0,20));
         }
         if (selfUpdateButton != null) {
             selfUpdateButton.setText(release == null ? (selfCheckRunning ? "Verificando atualização…" : "Verificar atualização")
@@ -2668,7 +2667,7 @@ public final class ManagerActivity extends Activity {
         row.setOrientation(portrait ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER_VERTICAL);
         row.setPadding(dp(12), dp(10), dp(12), dp(10));
-        row.setBackground(panelDrawable(PANEL_ALT, BORDER, 1, 11));
+        row.setBackground(panelDrawable(PANEL_ALT, BORDER, 0, 16));
         LinearLayout.LayoutParams rowLp = new LinearLayout.LayoutParams(-1, -2);
         rowLp.bottomMargin = dp(8);
         processResults.addView(row, rowLp);
@@ -3011,7 +3010,7 @@ public final class ManagerActivity extends Activity {
 
         RamBarView(Context context) {
             super(context);
-            trackPaint.setColor(0xFF1A2A40);
+            trackPaint.setColor(PANEL_ALT);
         }
 
         void setData(long avail, long total, int color) {
@@ -3042,7 +3041,7 @@ public final class ManagerActivity extends Activity {
 
         MemoryTrendView(Context context) {
             super(context);
-            gridPaint.setColor(0xFF23354E);
+            gridPaint.setColor(BORDER);
             gridPaint.setStrokeWidth(dp(1));
             linePaint.setColor(ACCENT);
             linePaint.setStrokeWidth(dp(2.5f));

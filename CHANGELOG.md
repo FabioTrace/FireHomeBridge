@@ -1,5 +1,13 @@
 # Histórico de versões
 
+## 4.0.10 · código 53 · candidata
+
+- Atualizador: leitura separada dos certificados, compatibilidade GET_SIGNATURES no Fire OS 7 e verificação independente v1 quando o sistema omite os dados. O certificado original e SHA-256 continuam obrigatórios. Divergências não são aceitas.
+- Aviso de nova versão no cabeçalho e no botão Início. Consulta somente ao abrir o gerenciador, com cache de seis horas (15 minutos após falha); sem serviço, polling ou download automático.
+- Nova identidade visual vetorial, tema escuro neutro, foco de alto contraste, cartões e tipografia mais limpos, ações principais agrupadas e espaçamento adaptável.
+- Catálogo: Luncher, Glass Launcher, TV Launcher (Pixel), TV Launcher (tvOS), LTvLauncher e Arc Launcher, a partir dos repositórios dos desenvolvedores. Seleção do APK completo, verificação de SHA-256, tamanho e pacote; o instalador Android confirma a instalação.
+- Motor HOME, política RAM, permissões e assinatura preservados. Testes de regressão e validação física do atualizador/UI pendente.
+
 ## 4.0.9 · código 52 · candidata
 
 - Navegação lateral restrita à linha do conteúdo; nas extremidades o foco permanece no controle. Abas não circulam entre Início e Registros.
