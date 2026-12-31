@@ -31,6 +31,7 @@ import android.util.Log;
 import android.util.DisplayMetrics;
 import android.view.FrameMetrics;
 import android.view.Gravity;
+import android.view.FocusFinder;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.Window;
@@ -87,6 +88,7 @@ public final class ManagerActivity extends Activity {
     private static final String[] PAGES = {"INÍCIO", "LAUNCHERS", "DESEMPENHO", "CONFIGURAÇÕES", "REGISTROS"};
 
     private LinearLayout pageContent;
+    private ScrollView pageScroll;
     private TextView globalStatus;
     private TextView headerSubtitle;
     private TextView homeEngineStateValue;
@@ -239,7 +241,9 @@ public final class ManagerActivity extends Activity {
             installerOpen = state.getBoolean("installerOpen");
             waitingForInstallPermission = state.getBoolean("installPermission");
             removingPackage = state.getString("removingPackage");
-            if (state.getBoolean("launcherPage")) currentPage = "LAUNCHERS";
+            String savedPage = state.getString("currentPage");
+            if (java.util.Arrays.asList(PAGES).contains(savedPage)) currentPage = savedPage;
+            else if (state.getBoolean("launcherPage")) currentPage = "LAUNCHERS";
             exportPickerOpen = state.getBoolean("exportPickerOpen");
             if (exportPickerOpen) currentPage = "REGISTROS";
         }
@@ -388,6 +392,7 @@ public final class ManagerActivity extends Activity {
         out.putBoolean("installPermission", waitingForInstallPermission);
         out.putString("removingPackage", removingPackage);
         out.putBoolean("launcherPage", "LAUNCHERS".equals(currentPage));
+        out.putString("currentPage", currentPage);
         out.putBoolean("exportPickerOpen", exportPickerOpen);
         super.onSaveInstanceState(out);
     }
@@ -448,12 +453,44 @@ public final class ManagerActivity extends Activity {
         super.onDestroy();
     }
 
-    private void handleBackNavigation() {
-        if (!"INÍCIO".equals(currentPage) && !uiDetached && pageContent != null) {
-            showPage("INÍCIO");
-        } else {
-            finish();
+    private boolean inPage(View view) {
+        if (pageScroll == null) return false;
+        for (View current = view; current != null; ) {
+            if (current == pageScroll) return true;
+            android.view.ViewParent parent = current.getParent();
+            current = parent instanceof View ? (View) parent : null;
         }
+        return false;
+    }
+
+    private boolean focusActiveTab() {
+        if (uiDetached || pageContent == null) return false;
+        LinearLayout active = navButtons.get(currentPage);
+        if (active == null || !active.requestFocus()) return false;
+        if (pageScroll != null) pageScroll.scrollTo(0, 0);
+        return true;
+    }
+
+    private void handleBackNavigation() {
+        LinearLayout active = navButtons.get(currentPage);
+        if (!uiDetached && active != null && !active.hasFocus() && focusActiveTab()) {
+            return; // Keep the current page; only return to its tab.
+        }
+        finish();
+    }
+
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getKeyCode() == KeyEvent.KEYCODE_DPAD_UP
+                && event.getAction() == KeyEvent.ACTION_DOWN && pageScroll != null) {
+            View focused = getCurrentFocus();
+            if (inPage(focused) && !pageScroll.canScrollVertically(-1)) {
+                View next = FocusFinder.getInstance().findNextFocus(pageScroll,
+                        focused == pageScroll ? null : focused, View.FOCUS_UP);
+                boolean hasAbove = next != null && next != focused && next != pageScroll && inPage(next);
+                if (TabNavigation.returnToActive(true, true, hasAbove) && focusActiveTab()) return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
     }
 
     @Override public void onBackPressed() {
@@ -503,6 +540,7 @@ public final class ManagerActivity extends Activity {
         navLabels.clear();
         currentCandidates.clear();
         pageContent = null;
+        pageScroll = null;
         globalStatus = null;
         headerSubtitle = null;
         homeEngineStateValue = null;
@@ -633,6 +671,7 @@ public final class ManagerActivity extends Activity {
         root.addView(header);
 
         ScrollView scroll = new ScrollView(this);
+        pageScroll = scroll;
         final int scrollId = 2001;
         scroll.setId(scrollId);
         scroll.setFillViewport(true);
@@ -937,6 +976,7 @@ public final class ManagerActivity extends Activity {
 
     private void showPage(String page) {
         if (pageContent == null) { currentPage = page; return; }
+        boolean changedPage = !page.equals(currentPage);
         if (!"DESEMPENHO".equals(page)) {
             scanGeneration++;
             cleanupGeneration++;
@@ -993,6 +1033,10 @@ public final class ManagerActivity extends Activity {
         else if ("DESEMPENHO".equals(page)) showPerformance();
         else if ("CONFIGURAÇÕES".equals(page)) showSettings();
         else showHistory();
+        if (changedPage && pageScroll != null) {
+            pageScroll.scrollTo(0, 0);
+            if (!pageContent.isInTouchMode()) focusActiveTab();
+        }
         setGlobalNotice(null);
     }
 

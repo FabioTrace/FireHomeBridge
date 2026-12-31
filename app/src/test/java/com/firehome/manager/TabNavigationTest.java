@@ -9,6 +9,10 @@ public final class TabNavigationTest {
         assert TabNavigation.next(-1, 5, 1) == -1;
         assert TabNavigation.next(0, 0, 1) == -1;
         assert TabNavigation.next(0, 5, 0) == -1;
+        assert TabNavigation.returnToActive(true, true, false);
+        assert !TabNavigation.returnToActive(true, true, true);
+        assert !TabNavigation.returnToActive(true, false, false);
+        assert !TabNavigation.returnToActive(false, true, false);
         System.out.println("TabNavigationTest: OK");
     }
 }
