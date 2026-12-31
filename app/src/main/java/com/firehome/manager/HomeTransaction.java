@@ -74,7 +74,9 @@ final class HomeTransaction {
                 // Do not advance the early debounce clock during a passive check.
                 // A subsequent independently confirmed Amazon window is recoverable.
                 passive++;
-                return begin(now, wall, kind, true);
+                boolean accepted = begin(now, wall, kind, true);
+                checks = 2; // tolerate one late/inconclusive usage observation
+                return accepted;
             }
         }
         return start(now, wall, kind, false);

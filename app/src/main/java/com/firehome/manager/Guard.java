@@ -214,6 +214,7 @@ public final class Guard extends AccessibilityService {
         keyHomeHandled = false;
         targetFront = false;
         lastTargetWall = 0L;
+        lastAmazonWindowUptime = 0L;
         clearPendingHomeTiming();
         log("mecanismo HOME reiniciado");
     }
@@ -250,6 +251,9 @@ public final class Guard extends AccessibilityService {
     private long lastForegroundEvidenceWall = -1L;
     private long candidateAmazonUptime;
     private long candidateAmazonWall;
+    private long lastAmazonWindowUptime;
+    private boolean amazonCandidatePending;
+    private boolean candidateRequiresUsage;
     private long latestActivityUptime;
     private long requestedUptime;
     private boolean keyPath;
@@ -456,11 +460,12 @@ public final class Guard extends AccessibilityService {
             if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0
                     && ((code >= KeyEvent.KEYCODE_DPAD_UP && code <= KeyEvent.KEYCODE_DPAD_CENTER)
                     || code == KeyEvent.KEYCODE_ENTER || code == KeyEvent.KEYCODE_BACK)
-                    && event.getEventTime() >= requestedUptime && targetFront) {
+                    && event.getEventTime() >= requestedUptime && targetFront
+                    && !amazonCandidatePending) {
                 // Only yield a confirmed launcher navigation. A direction key in the
                 // source app during the initial transition must not abort HOME.
                 latestActivityUptime = Math.max(latestActivityUptime, event.getEventTime());
-                handler.removeCallbacks(amazonCheck);
+                cancelAmazonCandidate();
                 if (home.navigating(SystemClock.elapsedRealtime(), System.currentTimeMillis())) {
                     cancelLaunchWork();
                     handler.removeCallbacks(settleCheck);
@@ -523,7 +528,8 @@ public final class Guard extends AccessibilityService {
                 boolean enabled = getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
                         .getBoolean(HomeLogcatWatcher.KEY_WINDOWS_CHANGED_ENABLED, false);
                 log("TYPE_WINDOWS_CHANGED active candidate; enabled=" + enabled);
-                if (enabled) requestHome("windows-changed", false);
+                // Package-only events cannot distinguish Amazon HOME from settings.
+                if (enabled) onAmazonHomeWindow(event.getEventTime(), true);
             }
             return;
         }
@@ -560,7 +566,7 @@ public final class Guard extends AccessibilityService {
             return;
         }
         if (isAmazonHomeEvent(pkg, cls)) {
-            onAmazonHomeWindow(eventAt);
+            onAmazonHomeWindow(eventAt, false);
             return;
         }
         if (AMAZON.equals(pkg) || FIRE_HOME_STARTER.equals(pkg)) {
@@ -574,42 +580,60 @@ public final class Guard extends AccessibilityService {
         onUserWindow(pkg, cls, eventAt);
     }
 
-    private void onAmazonHomeWindow(long eventAt) {
+    private void onAmazonHomeWindow(long eventAt, boolean requiresUsage) {
         long now = SystemClock.elapsedRealtime();
+        long age = SystemClock.uptimeMillis() - eventAt;
+        if (eventAt <= 0L || age < 0L || age > 1500L
+                || eventAt < latestActivityUptime || eventAt < lastAmazonWindowUptime) return;
+        // A concrete HOME activity can strengthen a package-only event with
+        // the same timestamp. Duplicate or weaker events cannot renew a launch.
+        if (eventAt == lastAmazonWindowUptime
+                && (!amazonCandidatePending || requiresUsage || !candidateRequiresUsage)) return;
+        lastAmazonWindowUptime = eventAt;
         if (home.overdue(now)) expireRequest();
-        // Preserve the fast accessibility fallback when there is no ambiguity.
-        if (!home.pending() && !targetFront && !home.checking() && !home.trailingWindow(now)) {
+        if (!requiresUsage && !home.pending() && !targetFront && !home.checking()
+                && !home.trailingWindow(now)) {
             requestHome("window", false);
             return;
         }
-        // A trailing window can be a real new HOME, but it can also be an event
-        // delivered after the launcher or user choice. Verify only this ambiguous path.
-        long age = SystemClock.uptimeMillis() - eventAt;
-        if (eventAt <= 0L || age < 0L || age > 1500L) return;
         candidateAmazonUptime = eventAt;
         candidateAmazonWall = System.currentTimeMillis() - age;
+        candidateRequiresUsage = requiresUsage;
+        if (!amazonCandidatePending) {
+            amazonCandidatePending = true;
+            handler.postDelayed(amazonCheck, 120L);
+        }
+    }
+
+    private void cancelAmazonCandidate() {
         handler.removeCallbacks(amazonCheck);
-        handler.postDelayed(amazonCheck, 120L);
+        amazonCandidatePending = false;
     }
 
     private void verifyAmazonCandidate() {
+        amazonCandidatePending = false;
         if (paused || !masterEnabled() || launchPolicy == null
                 || candidateAmazonUptime < latestActivityUptime) return;
         long age = SystemClock.uptimeMillis() - candidateAmazonUptime;
         if (candidateAmazonUptime <= 0L || age < 0L || age > 1500L) return;
-        HomeTransaction.Top top = observeTop(topForeground(3000L,
-                Math.max(0L, candidateAmazonWall - 150L)));
-        if (top == HomeTransaction.Top.LAUNCHER || top == HomeTransaction.Top.OTHER) return;
-        // A fresh, timestamped Amazon window without contradictory foreground
-        // evidence is sufficient for one recovery. It is not a new key press.
+        String[] foreground = topForeground(3000L, Math.max(0L, candidateAmazonWall - 150L));
+        HomeTransaction.Top top = observeTop(foreground);
+        // An event from the source activity BEFORE the Amazon window is not
+        // contradictory evidence. A newer observed destination always wins.
+        boolean newer = lastForegroundEvidenceWall >= candidateAmazonWall;
+        if (newer && top == HomeTransaction.Top.LAUNCHER) {
+            onTargetLauncherVisible("candidate-verify", destination(foreground[0]));
+            return;
+        }
+        if (newer && top == HomeTransaction.Top.OTHER) {
+            leaveHome(foreground[0]);
+            return;
+        }
+        if (candidateRequiresUsage && (top != HomeTransaction.Top.AMAZON_HOME || !newer)) return;
         if (home.pending()) {
             long now = SystemClock.elapsedRealtime();
-            retryEvidence.window(now);
-            if (keyPath) {
-                handler.removeCallbacks(keyVerify);
-                keyPath = false;
-            }
-            if (launchPolicy.delay(now) >= 0L) scheduleRetry(now);
+            retryEvidence.window(candidateAmazonWall, now);
+            reconsiderPending(now);
             return;
         }
         requestHome("confirmed-window", false);
@@ -624,15 +648,22 @@ public final class Guard extends AccessibilityService {
         long now = SystemClock.elapsedRealtime();
         boolean physical = "key".equals(source);
         if (home.overdue(now)) expireRequest();
-        if (physical && home.pending() && (lastOutcome == Outcome.UNCERTAIN
-                || (!keyPath && launchPolicy.delay(now) < 0L))) {
+        if (physical && home.pending() && retryEvidence.remaining(now) == 0L
+                && (lastOutcome == Outcome.UNCERTAIN || (!keyPath && launchPolicy.delay(now) < 0L))) {
             // An actual new key may retry an exhausted or inconclusive transaction.
             interruptHome();
         }
         HomeRequestGate.SignalKind kind = "settle".equals(source) ? HomeRequestGate.SignalKind.RECOVERY
                 : "confirmed-window".equals(source) ? HomeRequestGate.SignalKind.CONFIRMED_WINDOW
                 : "window".equals(source) ? HomeRequestGate.SignalKind.WINDOW : HomeRequestGate.SignalKind.EARLY;
-        if (!home.request(now, System.currentTimeMillis(), kind, targetFront, physical)) return;
+        if (!home.request(now, System.currentTimeMillis(), kind, targetFront, physical)) {
+            // On Fire OS a real HOME may appear only in logcat/dialog events.
+            // Reconsider a stalled request without restarting it from the signal alone.
+            if (home.pending() && lastOutcome == Outcome.UNCERTAIN
+                    && ("logcat".equals(source) || "close-system-dialogs".equals(source)))
+                reconsiderPending(now);
+            return;
+        }
 
         // No state, timers or callbacks of the previous transaction change before acceptance.
         handler.removeCallbacks(settleCheck);
@@ -645,7 +676,7 @@ public final class Guard extends AccessibilityService {
             handler.postDelayed(settleCheck, SETTLE_CHECK_MS);
             return;
         }
-        handler.removeCallbacks(amazonCheck);
+        cancelAmazonCandidate();
         retryEvidence.clear();
         RamGuardian.navigationChanged(true);
         homeRamBusy = true;
@@ -664,10 +695,14 @@ public final class Guard extends AccessibilityService {
     private boolean stopRetryForForeground() {
         String[] top = topForeground(3000L, home.sinceWall());
         HomeTransaction.Top state = observeTop(top);
+        long now = SystemClock.elapsedRealtime();
+        if ((state == HomeTransaction.Top.LAUNCHER || state == HomeTransaction.Top.OTHER)
+                && retryEvidence.newerWindow(lastForegroundEvidenceWall, now))
+            state = HomeTransaction.Top.UNKNOWN;
         if (state == HomeTransaction.Top.UNKNOWN || state == HomeTransaction.Top.AMAZON_HOME) {
             // No repeated onNewIntent from missing evidence or the same old Amazon event.
-            if (retryEvidence.canRepeat(state, lastForegroundEvidenceWall,
-                    SystemClock.elapsedRealtime())) return false;
+            if (retryEvidence.canRepeat(state, lastForegroundEvidenceWall, now,
+                    System.currentTimeMillis())) return false;
             lastOutcome = Outcome.UNCERTAIN;
             log("retry deferred; awaiting fresh Amazon foreground evidence or a new HOME");
             return true;
@@ -684,6 +719,10 @@ public final class Guard extends AccessibilityService {
             return;
         }
         if (launchPolicy.getAttempts() > 0 && launchPolicy.delay(now) == 0L) {
+            if (retryEvidence.remaining(now) > 0L) {
+                scheduleRetry(now);
+                return;
+            }
             if (stopRetryForForeground()) return;
             now = SystemClock.elapsedRealtime();
             if (home.overdue(now)) {
@@ -702,6 +741,7 @@ public final class Guard extends AccessibilityService {
             return;
         }
 
+        retryEvidence.attempted(SystemClock.elapsedRealtime(), System.currentTimeMillis());
         boolean launched;
         String path;
         if (Build.VERSION.SDK_INT >= 29 && tryDirectLaunch(target)) {
@@ -748,13 +788,35 @@ public final class Guard extends AccessibilityService {
         }
         log("system home still in front after key; falling back to retries");
         keyPath = false;
-        // The check just confirmed Amazon. Schedule using the existing backoff.
-        scheduleRetry(SystemClock.elapsedRealtime());
+        // The check just confirmed Amazon. Even if the normal retry budget is
+        // unavailable, evaluate only fresh foreground evidence, under recovery limits.
+        reconsiderPending(SystemClock.elapsedRealtime());
+    }
+
+    private void reconsiderPending(long now) {
+        if (!home.pending() || launchPolicy == null) return;
+        if (keyPath) {
+            handler.removeCallbacks(keyVerify);
+            keyPath = false;
+        }
+        handler.removeCallbacks(retry);
+        handler.postDelayed(retry, Math.max(retryEvidence.remaining(now),
+                Math.max(0L, launchPolicy.delay(now))));
     }
 
     private void retryHome() {
-        if (!home.pending() || paused || launchPolicy == null || !launchPolicy.isActive()) return;
+        if (!home.pending() || paused || !masterEnabled() || launchPolicy == null) return;
         long now = SystemClock.elapsedRealtime();
+        if (home.overdue(now)) { expireRequest(); return; }
+        if (launchPolicy.delay(now) < 0L) {
+            if (retryEvidence.remaining(now) > 0L) { reconsiderPending(now); return; }
+            if (stopRetryForForeground()) return;
+            // Fresh evidence can recover an exhausted request, but only through
+            // the existing bounded recovery gate, never by resetting its budget blindly.
+            interruptHome();
+            requestHome("settle", false);
+            return;
+        }
         pump(now);
     }
 
@@ -762,7 +824,8 @@ public final class Guard extends AccessibilityService {
         handler.removeCallbacks(retry);
         if (launchPolicy == null) return;
         long delay = launchPolicy.delay(now);
-        if (delay >= 0L) handler.postDelayed(retry, delay);
+        if (delay >= 0L) handler.postDelayed(retry, Math.max(delay, retryEvidence.remaining(now)));
+        else if (home.pending()) lastOutcome = Outcome.UNCERTAIN;
     }
 
     private void cancelRetry() {
@@ -876,7 +939,7 @@ public final class Guard extends AccessibilityService {
         boolean hadRequest = home.arrived(System.currentTimeMillis());
         targetFront = true;
         lastTargetWall = System.currentTimeMillis();
-        handler.removeCallbacks(amazonCheck);
+        cancelAmazonCandidate();
         retryEvidence.clear();
         if (hadRequest) {
             lastOutcome = observed == HomeEvidence.Destination.PRIMARY
@@ -921,7 +984,7 @@ public final class Guard extends AccessibilityService {
         cancelRetry();
         cancelAlarm();
         handler.removeCallbacks(expire);
-        handler.removeCallbacks(amazonCheck);
+        cancelAmazonCandidate();
         retryEvidence.clear();
         keyPath = false;
     }

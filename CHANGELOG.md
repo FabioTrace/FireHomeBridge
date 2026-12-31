@@ -7,7 +7,9 @@
 - O Guard só cancela a transição por navegação direcional quando o launcher já foi observado. A limpeza de RAM é elegível após a chegada confirmada, e não é invalidada por mera observação passiva. Uma avaliação bloqueada por verificação em andamento pode ser reagendada uma vez; varredura cancelada não impõe o intervalo de uma avaliação concluída.
 - Mantidas as proteções dos três apps recentes, dos serviços ativos e dos processos críticos, com a ordem explícita no painel. Sem elevação de limites de limpeza ou novas permissões.
 - Preservada a atividade do gerenciador durante operações de pacotes sob pressão de memória; corrigido o reconhecimento de nomes abreviados de serviços de acessibilidade.
-- Testes de regressão incluem sinais acima de 350 ms, HOME consecutivo, janela confirmada dentro de 1,5 s, navegação após chegada, evidência repetida e reagendamento de RAM. A confirmação física do comportamento permanece necessária.
+- A revisão adicional evita que a mesma evidência atravesse dois caminhos de recuperação, espera uma confirmação curta apenas antes de repetir (não antes da primeira abertura), rejeita eventos de janela antigos e permite recuperar uma tentativa esgotada somente com evidência e limite de recuperação. Eventos sem classe exigem confirmação de HOME.
+- A avaliação de RAM adiada pelo trabalhador anterior é liberada quando ele termina, sem consulta periódica. Uma nova avaliação ou mudança de navegação invalida a anterior.
+- Testes de regressão incluem sinais acima de 350 ms, HOME consecutivo, janela confirmada dentro de 1,5 s, navegação após chegada, evidência repetida, mudança de relógio, trabalhador lento e reagendamento de RAM. A confirmação física do comportamento permanece necessária.
 
 ## 4.0.5 · código 48 · prévia
 

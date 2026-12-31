@@ -2,6 +2,7 @@ package com.firehome.manager;
 
 /** One cleanup at a time across both workers. Locks never cover Binder or Android calls. */
 final class RamWorkGate {
+    static final long WAIT_FOR_RELEASE = -2L;
     private long generation;
     private long running = -1L;
     private long verifyUntil;
@@ -32,6 +33,7 @@ final class RamWorkGate {
             return -1L;
         }
         scheduled = true;
+        deferred = false;
         return generation;
     }
 
@@ -40,11 +42,16 @@ final class RamWorkGate {
     synchronized long deferDelay(long ticket, long now) {
         if (!current(ticket) || scheduled || deferred || (running < 0 && now >= verifyUntil)) return -1L;
         deferred = true;
-        return Math.max(500L, verifyUntil - now + 50L);
+        return running >= 0L ? WAIT_FOR_RELEASE : Math.max(0L, verifyUntil - now + 50L);
+    }
+
+    synchronized long deferredDelay(long ticket, long now) {
+        if (!deferred || !current(ticket) || scheduled || running >= 0L) return -1L;
+        return Math.max(0L, verifyUntil - now + 50L);
     }
 
     synchronized boolean consumeDeferred(long ticket) {
-        if (!deferred || !current(ticket)) return false;
+        if (!deferred || !current(ticket) || scheduled || running >= 0L) return false;
         deferred = false;
         return true;
     }
@@ -68,8 +75,10 @@ final class RamWorkGate {
         if (ticket == running && ticket >= 0) verifyUntil = Math.max(verifyUntil, until);
     }
 
-    synchronized void release(long ticket) {
-        if (ticket == running) running = -1L;
+    synchronized long release(long ticket) {
+        if (ticket != running || running < 0L) return -1L;
+        running = -1L;
+        return deferred && !navigating && !scheduled ? generation : -1L;
     }
 
     synchronized long snapshot() { return navigating ? -1L : generation; }

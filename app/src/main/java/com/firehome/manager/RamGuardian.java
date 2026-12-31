@@ -104,7 +104,7 @@ final class RamGuardian {
     static long navigationSnapshot() { return WORK.snapshot(); }
     static String decisionSummary() { return DECISIONS.summary() + "\n" + WORK.summary(); }
     static long beginManual(long snapshot) { return WORK.beginManual(snapshot, SystemClock.elapsedRealtime()); }
-    static void endManual(long ticket) { WORK.release(ticket); }
+    static void endManual(Context context, long ticket) { releaseWorker(context, ticket); }
     static void manualSent(long ticket, String pkg) {
         long now = SystemClock.elapsedRealtime();
         WORK.sent(ticket, now + VERIFY_DELAY_MS);
@@ -475,9 +475,9 @@ final class RamGuardian {
             if (mayDefer) {
                 long snapshot = WORK.snapshot();
                 long deferredDelay = WORK.deferDelay(snapshot, now);
-                if (deferredDelay >= 0L) MAIN.postDelayed(() -> {
-                    if (WORK.consumeDeferred(snapshot)) schedule(app, trigger, 0L, false);
-                }, deferredDelay);
+                // WAIT_FOR_RELEASE needs no timer: the worker posts the one
+                // deferred evaluation when it actually finishes.
+                if (deferredDelay >= 0L) postDeferred(app, trigger, snapshot, deferredDelay);
             }
             return;
         }
@@ -500,9 +500,22 @@ final class RamGuardian {
                     DECISIONS.record(trigger, Reason.UNAVAILABLE);
                     Log.w(ProductIdentity.LOG_TAG, "Falha na avaliação de memória", unavailable);
                 } finally {
-                    WORK.release(ticket);
+                    releaseWorker(app, ticket);
                 }
             });
+        }, delay);
+    }
+
+    private static void releaseWorker(Context context, long ticket) {
+        long deferred = WORK.release(ticket);
+        if (deferred < 0L || context == null) return;
+        long delay = WORK.deferredDelay(deferred, SystemClock.elapsedRealtime());
+        if (delay >= 0L) postDeferred(context.getApplicationContext(), "Pressão pendente", deferred, delay);
+    }
+
+    private static void postDeferred(Context app, String trigger, long ticket, long delay) {
+        MAIN.postDelayed(() -> {
+            if (WORK.consumeDeferred(ticket)) schedule(app, trigger, 0L, false);
         }, delay);
     }
 
