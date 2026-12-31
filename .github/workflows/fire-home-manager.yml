@@ -2,6 +2,8 @@ name: Fire Home Bridge
 on:
   push:
     branches: [main]
+    paths-ignore:
+      - config/preview.json
   pull_request:
     branches: [main]
   workflow_dispatch:

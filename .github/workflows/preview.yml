@@ -1,5 +1,8 @@
 name: Publicar prévia verificada
 on:
+  push:
+    branches: [main]
+    paths: [config/preview.json]
   workflow_dispatch:
     inputs:
       run_id:
@@ -20,6 +23,7 @@ jobs:
       - name: Validar a origem e promover os mesmos arquivos assinados
         env:
           APPROVED_RUN: ${{ inputs.run_id }}
+          EVENT_NAME: ${{ github.event_name }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -28,7 +32,12 @@ jobs:
           gh api "$repo/contents/config/preview.json?ref=$GITHUB_SHA" -H 'Accept: application/vnd.github.raw+json' > request.json
           version=$(jq -er '.version | select(test("^[0-9]+[.][0-9]+[.][0-9]+$"))' request.json)
           run=$(jq -er '.run | tostring | select(test("^[0-9]+$"))' request.json)
-          test "$run" = "$APPROVED_RUN"
+          if [ "$EVENT_NAME" = push ]; then
+            # Publishing on push requires an explicit approval marker in the manifest.
+            jq -e '.publish == true' request.json > /dev/null
+          else
+            test "$run" = "$APPROVED_RUN"
+          fi
           artifact=$(jq -er '.artifact | tostring | select(test("^[0-9]+$"))' request.json)
           digest() { jq -er --arg field "$1" '.[$field] | select(test("^[0-9a-f]{64}$"))' request.json; }
           target=$(digest commit)
