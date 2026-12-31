@@ -95,6 +95,18 @@ final class LauncherCatalog {
                 "dumbtv",
                 "Compartilha o pacote do Guard antigo. Verifique a versão instalada antes de substituir. Use apenas um serviço HOME.",
                 false));
+        list.add(new CatalogEntry("com.luncher.launcher", "com.luncher.launcher.home.HomeActivity",
+                "Luncher", "CVasilakis/luncher", "luncher-v", "Minimalista, leve e personalizável.", false));
+        list.add(new CatalogEntry("tv.glass.launcher", "", "Glass Launcher",
+                "namillis/GlassLauncherTV", "=GlassLauncher.apk", "Interface minimalista com foco em TV.", false));
+        list.add(new CatalogEntry("io.github.endafk.tvlauncher", "io.github.endafk.tvlauncher.MainActivity",
+                "TV Launcher (Pixel)", "endafk/tv-launcher", "=tv-launcher.apk", "Carrossel de apps e clima.", false));
+        list.add(new CatalogEntry("io.github.margantcovka.tvlauncher", "", "TV Launcher (tvOS)",
+                "margantcovka/androidtv-launcher", "=tv-launcher.apk", "Grade de apps inspirada em tvOS.", false));
+        list.add(new CatalogEntry("com.leanbitlab.ltvL", "com.leanbitlab.ltvL.MainActivity",
+                "LTvLauncher", "leanbitlab-org/LtvLauncher", "=LTvLauncher-universal-release.apk", "Categorias, widgets e temas.", false));
+        list.add(new CatalogEntry("com.omeda.arc", "com.omeda.arc.MainActivity",
+                "Arc Launcher", "meddouribadis/arclauncher", "=arclauncher.apk", "Grade, temas e papéis de parede.", false));
         BUILTIN_ENTRIES = Collections.unmodifiableList(list);
     }
 
@@ -193,7 +205,20 @@ final class LauncherCatalog {
         if (fileName == null || keyword == null) return false;
         String lowerName = fileName.toLowerCase(Locale.US);
         String lowerKey = keyword.trim().toLowerCase(Locale.US);
-        return lowerName.endsWith(".apk") && !lowerKey.isEmpty() && lowerName.contains(lowerKey);
+        if (!isSafeApkFilename(fileName) || lowerKey.isEmpty()
+                || lowerName.contains("debug") || lowerName.contains("unsigned")
+                || lowerName.contains("split") || lowerName.contains("test.apk")) return false;
+        return lowerKey.startsWith("=") ? lowerName.equals(lowerKey.substring(1)) : lowerName.contains(lowerKey);
+    }
+
+    static int minimumSdk(String pkg) {
+        return "tv.glass.launcher".equals(pkg) || "io.github.margantcovka.tvlauncher".equals(pkg) ? 26 : 21;
+    }
+
+    static boolean requiresDigest(String pkg) {
+        return "com.luncher.launcher".equals(pkg) || "tv.glass.launcher".equals(pkg)
+            || "io.github.endafk.tvlauncher".equals(pkg) || "io.github.margantcovka.tvlauncher".equals(pkg)
+            || "com.leanbitlab.ltvL".equals(pkg) || "com.omeda.arc".equals(pkg);
     }
 
     static String serializeCustomEntries(List<CatalogEntry> entries) {

@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.10 · código 53
+
+Falha de atualização relatada na 4.0.8 para 4.0.9. APKs anteriores conferidos com o certificado original; a origem exata no aparelho não foi registrada. Nova leitura do certificado usa a API moderna, fallback legado e verificação criptográfica de todos os arquivos assinados v1 se ambas omitirem metadados. Não desativar a assinatura. A primeira instalação da correção pode exigir ADB. Atualizações futuras são anunciadas em primeiro plano sem tarefas recorrentes. Interface e catálogo revisados; HOME/RAM inalterados.
+
 ## Candidata 4.0.9 · código 52
 
 Corrige fuga de foco nas extremidades e remove navegação circular na barra. A pausa geral persistente não sobrescreve as preferências HOME/RAM. Cancela novas ações, restaura o ajuste de alarme conforme o mecanismo de recuperação existente e conserva a conexão de acessibilidade para retomada. Um encerramento já entregue ao sistema não é reversível. O gerenciador continua disponível para configuração, exportação e atualização manual. Interface com textos reduzidos.

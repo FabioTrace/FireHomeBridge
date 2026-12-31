@@ -116,7 +116,7 @@ final class SelfUpdate {
         } finally { c.disconnect(); }
     }
 
-    private static HttpURLConnection downloadConnection(String address) throws Exception {
+    static HttpURLConnection downloadConnection(String address) throws Exception {
         URL url=new URL(address);
         for (int redirect=0;redirect<=5;redirect++) {
             if (!SelfUpdatePolicy.allowedDownload(url)) throw new IOException("Destino de download não autorizado.");
@@ -183,26 +183,66 @@ final class SelfUpdate {
     @SuppressWarnings("deprecation")
     private static long validate(Context context, File file, String version) throws Exception {
         PackageManager pm=context.getPackageManager();
-        int flags=Build.VERSION.SDK_INT>=28 ? PackageManager.GET_SIGNING_CERTIFICATES : PackageManager.GET_SIGNATURES;
-        PackageInfo apk=pm.getPackageArchiveInfo(file.getAbsolutePath(),flags);
-        PackageInfo installed=pm.getPackageInfo(context.getPackageName(),flags);
-        if(apk==null || apk.applicationInfo==null || (apk.splitNames!=null && apk.splitNames.length!=0))
+        PackageInfo apk=pm.getPackageArchiveInfo(file.getAbsolutePath(),0);
+        PackageInfo installed=pm.getPackageInfo(context.getPackageName(),0);
+        if(apk==null || apk.applicationInfo==null || installed.applicationInfo==null
+                || (apk.splitNames!=null && apk.splitNames.length!=0))
             throw new IOException("APK universal inválido.");
         long code=InstallerCache.versionOf(apk);
+        // Some API 28 implementations omit SigningInfo for a local archive.
+        // Read metadata separately, then fall back only when evidence is absent.
+        String[] installedSigners = readSigners(pm, context.getPackageName(),
+                new File(installed.applicationInfo.sourceDir), false);
+        String[] archiveSigners = readSigners(pm, context.getPackageName(), file, true);
+        if (!SelfUpdatePolicy.originalSigner(installedSigners))
+            throw new IOException("O Bridge instalado tem certificado diferente do oficial.");
+        if (!SelfUpdatePolicy.originalSigner(archiveSigners))
+            throw new IOException("O APK baixado tem certificado diferente do oficial.");
         SelfUpdatePolicy.validateArchive(apk.packageName,apk.versionName,code,version,
             InstallerCache.versionOf(installed),apk.applicationInfo.minSdkVersion,Build.VERSION.SDK_INT,
-            signers(installed),signers(apk));
+            installedSigners,archiveSigners);
         return code;
     }
 
     @SuppressWarnings("deprecation")
-    private static String[] signers(PackageInfo info) throws Exception {
-        Signature[] signatures;
-        if(Build.VERSION.SDK_INT>=28) {
-            if(info.signingInfo==null) return null;
-            signatures=info.signingInfo.getApkContentsSigners();
-        } else signatures=info.signatures;
-        if(signatures==null || signatures.length!=1) return null;
-        return new String[]{SelfUpdatePolicy.hex(MessageDigest.getInstance("SHA-256").digest(signatures[0].toByteArray()))};
+    private static String[] readSigners(PackageManager pm, String pkg, File file, boolean archive) throws Exception {
+        String[] modern = null, legacy = null;
+        if (Build.VERSION.SDK_INT >= 28) {
+            try {
+                PackageInfo info = archive
+                        ? pm.getPackageArchiveInfo(file.getAbsolutePath(), PackageManager.GET_SIGNING_CERTIFICATES)
+                        : pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES);
+                if (info != null && info.signingInfo != null)
+                    modern = fingerprints(info.signingInfo.getApkContentsSigners());
+            } catch (RuntimeException unavailable) { /* OEM missing metadata */ }
+        }
+        if (Build.VERSION.SDK_INT <= 28 || modern == null) {
+            try {
+                PackageInfo info = archive
+                        ? pm.getPackageArchiveInfo(file.getAbsolutePath(), PackageManager.GET_SIGNATURES)
+                        : pm.getPackageInfo(pkg, PackageManager.GET_SIGNATURES);
+                if (info != null) legacy = fingerprints(info.signatures);
+            } catch (RuntimeException unavailable) { /* verify original v1 signature below */ }
+        }
+        String[] selected = SelfUpdatePolicy.platformSigners(modern, legacy);
+        String method = modern != null ? "SigningInfo" : legacy != null ? "GET_SIGNATURES" : "APK v1 verificado";
+        if (selected == null) {
+            try { selected = VerifiedApkSigner.read(file); }
+            catch (Exception unavailable) {
+                throw new IOException("Não foi possível verificar o certificado " + (archive ? "do APK" : "instalado") + ": " + unavailable.getMessage(), unavailable);
+            }
+        }
+        DiagnosticJournal.record(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime(),
+                "UPDATE", (archive ? "APK: " : "Instalado: ") + method
+                    + " | certificado original=" + SelfUpdatePolicy.originalSigner(selected));
+        return selected;
+    }
+
+    private static String[] fingerprints(Signature[] signatures) throws Exception {
+        if (signatures == null || signatures.length == 0) return null;
+        String[] result = new String[signatures.length];
+        for (int i=0;i<signatures.length;i++)
+            result[i] = SelfUpdatePolicy.hex(MessageDigest.getInstance("SHA-256").digest(signatures[i].toByteArray()));
+        return result;
     }
 }

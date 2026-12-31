@@ -35,6 +35,13 @@ Registre a versão, o código, o commit e o modelo testado. Não publique dados 
 - Pause no Início. Confirme HOME nativo, leitor parado, limpeza suspensa e ausência de novas tentativas. Feche e reabra o gerenciador; o estado deve persistir. Retome e confirme que somente os recursos configurados anteriormente foram reativados. Preserve permissões e histórico.
 - Compare o resultado com a 4.0.8 usando as mesmas condições. O atualizador e a exportação devem continuar disponíveis durante a pausa.
 
+## Atualizador e catálogo (4.0.10+)
+
+- Instalar por cima via ADB se a versão anterior não consegue validar seu APK. Não remover o app.
+- Abrir Início, conferir a indicação de versão superior quando uma prévia oficial estiver disponível e testar a próxima atualização interna. Em caso de erro, exportar TXT antes de reiniciar; UPDATE registra o método de leitura dos certificados.
+- Verificar foco e legibilidade em tela de TV, navegação das cinco abas e diálogos. Testar instalação de um launcher leve (por exemplo Luncher) e preservar o alvo HOME até seleção explícita. Não ativar a substituição HOME interna de outro launcher junto ao Bridge. Não confundir minSdk compatível com teste físico.
+- Referências de catálogo: CVasilakis/luncher, namillis/GlassLauncherTV, endafk/tv-launcher, margantcovka/androidtv-launcher, leanbitlab-org/LtvLauncher, meddouribadis/arclauncher. Download oficial direto; versões e tamanhos variam.
+
 ## Se houver falha
 
 Evite limpar dados, desinstalar ou forçar parada durante uma restauração pendente. Preserve o registro local e verifique as permissões. Uma correção distribuída deve usar a chave original e um código de versão superior. A versão anterior pode não aceitar instalação por cima da nova.
