@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 4.0.21 · código 64 · candidata
+
+- O Guard confere acessos ao conectar, despertar, abrir o gerenciador e reassumir o HOME. Se a leitura de logs voltar a ser permitida, reabre o leitor habilitado sem reiniciar a TV. Preserva a pausa e a sessão de HOME direto.
+- O leitor interrompe uma sessão já aberta ao detectar a revogação de READ_LOGS. O painel e o diagnóstico indicam acessos auxiliares ausentes.
+
 ## 4.0.20 · código 63 · candidata
 
 - AFTSSS com API 28 e Projectivy como destino ativo pode delegar o HOME a um controlador de teste iniciado via ADB. O Guard interrompe os próprios pedidos durante a sessão. Ao encerrar o processo do controlador, a morte do Binder reativa a leitura normal conforme as preferências.

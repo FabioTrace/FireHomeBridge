@@ -102,6 +102,7 @@ public final class ManagerActivity extends Activity {
     private static final String SYSTEM_REVISION = "observed_system_revision";
     private boolean revisionChanged;
     private TextView readerValue;
+    private TextView accessValue;
     private TextView outcomeValue;
     private TextView alarmStateValue;
     private TextView homeRamValue;
@@ -384,6 +385,8 @@ public final class ManagerActivity extends Activity {
             Guard.refreshAlarmTuning();
         }
         resumed = true;
+        Guard.managerResumed();
+        if (accessValue != null) accessValue.setText(Guard.accessStatus(this));
         SelfUpdateSession.attach(this);
         boolean returned = installerOpen;
         boolean permission = waitingForInstallPermission;
@@ -621,6 +624,7 @@ public final class ManagerActivity extends Activity {
         selfUpdateButton = null;
         homeEngineStateValue = null;
         readerValue = null;
+        accessValue = null;
         outcomeValue = null;
         alarmStateValue = null;
         homeRamValue = null;
@@ -1071,6 +1075,7 @@ public final class ManagerActivity extends Activity {
         selfUpdateButton = null;
         homeEngineStateValue = null;
         readerValue = null;
+        accessValue = null;
         outcomeValue = null;
         alarmStateValue = null;
         homeRamValue = null;
@@ -1291,6 +1296,7 @@ public final class ManagerActivity extends Activity {
         addLine(device, "Aparelho / Mecanismo", safe(Build.MODEL) + " · " + mechanismName());
         homeEngineStateValue = addLine(device, "Estado", homeEngineState());
         readerValue = addLine(device, "Detector antecipado", watcherState(homeControls));
+        if (Build.VERSION.SDK_INT >= 28) accessValue = addLine(device, "Acessos auxiliares", Guard.accessStatus(this));
         if (Build.VERSION.SDK_INT >= 28) {
             outcomeValue = addLine(device, "Último HOME", Guard.lastHomeOutcome());
         }
@@ -3190,6 +3196,7 @@ public final class ManagerActivity extends Activity {
         addLine(detectorCard, "Mecanismo HOME", homeEngineState());
         addLine(detectorCard, "Detector antecipado (READ_LOGS)", !watcherEnabled ? "Desativado" : (readLogsGranted ? "Permissão concedida" : "Aguardando ADB"));
         readerValue = addLine(detectorCard, "Leitor de eventos do Guard", watcherState(homeControls));
+        if (Build.VERSION.SDK_INT >= 28) accessValue = addLine(detectorCard, "Acessos auxiliares", Guard.accessStatus(this));
         addLine(detectorCard, "TYPE_WINDOWS_CHANGED",
                 (windowsChanged ? "Teste solicitado" : "Somente diagnóstico")
                 + (Guard.observedWindowChange() ? " · observado nesta sessão" : " · sem evento confirmado"));
@@ -3246,7 +3253,7 @@ public final class ManagerActivity extends Activity {
         if (!readLogsGranted && watcherEnabled) {
             addButton(detectorCard, "Permitir READ_LOGS (ADB)", () -> new AlertDialog.Builder(this)
                     .setTitle("Permissão do detector antecipado")
-                    .setMessage("No computador, com o Fire Stick conectado por ADB, execute:\n\nadb shell pm grant com.firehome.manager android.permission.READ_LOGS\n\nDepois volte ao aplicativo e reinicie o mecanismo HOME. Sem essa permissão, o Guard continua usando o detector de acessibilidade.")
+                    .setMessage("Com o Fire TV conectado por ADB, execute:\n\nadb shell pm grant com.firehome.manager android.permission.READ_LOGS\n\nDepois volte ao aplicativo ou desperte a TV para retomar o leitor. Sem essa permissão, o Guard continua usando a acessibilidade.")
                     .setPositiveButton("OK", null).show(), false);
         }
         if (Build.VERSION.SDK_INT == 28) {
@@ -3393,6 +3400,7 @@ public final class ManagerActivity extends Activity {
                 .append("global_paused=").append(BridgeState.isPaused(this)).append('\n')
                 .append("engine=").append(homeEngineState()).append('\n')
                 .append("reader=").append(watcherState(controls)).append('\n')
+                .append("access=").append(Build.VERSION.SDK_INT >= 28 ? Guard.accessStatus(this) : usageAccessSummary()).append('\n')
                 .append("reader_details=").append(HomeLogcatWatcher.diagnostics()).append('\n')
                 .append("usage=").append(usageAccessSummary()).append('\n')
                 .append("alarm=").append(alarmState()).append('\n')
@@ -3482,7 +3490,7 @@ public final class ManagerActivity extends Activity {
         if (!controls.getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true)) return "Desativado";
         if (!Guard.isConnected()) return "Aguardando conexão do Guard";
         if (checkSelfPermission("android.permission.READ_LOGS") != PackageManager.PERMISSION_GRANTED) {
-            return "Aguardando permissão pelo ADB";
+            return "Sem READ_LOGS · usando acessibilidade";
         }
         if (!Guard.readerAvailable()) return "Receptor interno indisponível";
         return HomeLogcatWatcher.status();

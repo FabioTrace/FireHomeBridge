@@ -39,18 +39,22 @@ final class HomeLogcatWatcher {
 
     private HomeLogcatWatcher() { }
 
+    static boolean canRead(Context context) {
+        return context.checkSelfPermission("android.permission.READ_LOGS") == PackageManager.PERMISSION_GRANTED;
+    }
+
     static void start(Context context, boolean restart) {
         if (context == null || !BridgeState.homeEnabled(context)) return;
         Context app = context.getApplicationContext() != null ? context.getApplicationContext() : context;
         synchronized (SESSION) {
-            if (SESSION.running() && !restart) return;
-            stopReaderLocked();
-            if (app.checkPermission("android.permission.READ_LOGS", android.os.Process.myPid(), android.os.Process.myUid())
-                    != PackageManager.PERMISSION_GRANTED) {
+            if (!canRead(app)) {
+                stopReaderLocked();
                 SESSION.stop("Aguardando permissão READ_LOGS");
                 Log.w(TAG, "homewatch: READ_LOGS não concedida; fallback de Acessibilidade permanece ativo");
                 return;
             }
+            if (SESSION.running() && !restart) return;
+            stopReaderLocked();
             final long token = SESSION.start(SystemClock.elapsedRealtimeNanos());
             Log.i(TAG, "homewatch: leitor em processo Guard ativo; READ_LOGS concedida");
             Thread thread = new Thread(() -> readLoop(app, token), "PB-HomeLogcat-" + token);
@@ -120,13 +124,22 @@ final class HomeLogcatWatcher {
                     HomeLogParser.Entry entry = HomeLogParser.parse(line);
                     long floor = firstLineFloor;
                     firstLineFloor = 0L;
-                    hint.observe(entry);
-                    if (HomeLogParser.projectivyResumed(entry)) {
+                    boolean resume = entry != null && "am_resume_activity".equals(entry.tag);
+                    if (!resume && !HomeLogParser.isAmazonHomeStart(entry)) continue;
+                    // Fire OS may keep an existing logcat stream open after revocation.
+                    if (!canRead(app)) {
+                        stopAfterFailure(token, "READ_LOGS revogada; usando acessibilidade");
+                        Log.w(TAG, "homewatch: READ_LOGS revogada; usando acessibilidade");
+                        return;
+                    }
+                    if (resume) {
+                        hint.observe(entry);
+                        if (!HomeLogParser.projectivyResumed(entry)) continue;
                         if (ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor))
                             Guard.postProjectivyResume(token, Math.round(entry.epochSeconds * 1000.0));
                         continue;
                     }
-                    if (!HomeLogParser.isAmazonHomeStart(entry) || isSettingsOnlyCaller(app, entry.callerUid)) continue;
+                    if (isSettingsOnlyCaller(app, entry.callerUid)) continue;
                     if (!ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor)) {
                         SESSION.dropped(token, false);
                         continue;

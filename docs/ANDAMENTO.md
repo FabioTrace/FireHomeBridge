@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.21 · código 64
+
+Na 4.0.20 do AFTSSS, revogar READ_LOGS não encerrou o fluxo já aberto. Após parar o leitor e tentar retomá-lo sem a permissão, o HOME funcionou pela janela de acessibilidade. A devolução de READ_LOGS seguida de suspensão e retomada não restaurou o leitor. A 4.0.21 reavalia os acessos por evento, sem consulta periódica, sem conceder permissões e sem alterar preferências ao despertar. Acessibilidade desativada ou permissão revogada ainda exige ação externa. O controlador ADB permanece opcional.
+
 ## Candidata 4.0.20 · código 63
 
 No AFTSSS PS7718/5828, um controlador temporário pelo shell ADB recusou os pedidos HOME da Amazon antes da troca de atividade. Com o Guard isolado e 82 solicitações físicas observadas no ActivityManager, nenhuma retomada da Amazon. Houve uma troca com outro app e um trecho escuro nessa troca. A prova inicial foi executada fora do APK.

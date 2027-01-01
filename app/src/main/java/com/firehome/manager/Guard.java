@@ -148,7 +148,7 @@ public final class Guard extends AccessibilityService {
         controlReply = null;
         controlDeath = null;
         log("controlador ADB desconectado");
-        if (resume && !paused && masterEnabled()) startHomeWatcher(true);
+        if (resume) reconcileHome("retorno do controlador");
     }
 
     private final BroadcastReceiver packageChangeReceiver = new BroadcastReceiver() {
@@ -319,7 +319,42 @@ public final class Guard extends AccessibilityService {
         return control == null && BridgeState.homeEnabled(this);
     }
 
-    private void startHomeWatcher() { startHomeWatcher(false); }
+    private String lastAccess;
+
+    static String accessStatus(Context context) {
+        StringBuilder missing = new StringBuilder();
+        if (context.getSharedPreferences(HomeLogcatWatcher.LEGACY_PREFS, MODE_PRIVATE)
+                .getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true)
+                && !HomeLogcatWatcher.canRead(context)) missing.append("READ_LOGS");
+        if (Build.VERSION.SDK_INT == 28 && context.checkSelfPermission("android.permission.WRITE_SECURE_SETTINGS")
+                != android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            if (missing.length() != 0) missing.append(" · ");
+            missing.append("WRITE_SECURE_SETTINGS");
+        }
+        if (!RamGuardian.hasUsageAccess(context)) {
+            if (missing.length() != 0) missing.append(" · ");
+            missing.append("acesso ao uso");
+        }
+        return missing.length() == 0 ? "Concedidos" : "Faltando · " + missing;
+    }
+
+    private void reconcileHome(String event) {
+        if (running != this || paused || !BridgeState.homeEnabled(this)) return;
+        String status = accessStatus(this);
+        if (!status.equals(lastAccess)) {
+            lastAccess = status;
+            log("acessos HOME em " + event + " · " + status);
+        }
+        if (control != null) return;
+        // Re-read the actual alarm state. Never rewrite an external change on wake.
+        updateAlarmPolicy(false);
+        startHomeWatcher(false);
+    }
+
+    static void managerResumed() {
+        Guard current = running;
+        if (current != null) current.reconcileHome("abertura do gerenciador");
+    }
 
     private void startHomeWatcher(boolean restart) {
         // Fire OS 6/API 25–27 uses Keeper/UsageStats as the legacy fallback. Avoid
@@ -358,6 +393,8 @@ public final class Guard extends AccessibilityService {
 
     private final BroadcastReceiver screenOn = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
+            if (intent == null || !Intent.ACTION_SCREEN_ON.equals(intent.getAction())) return;
+            reconcileHome("despertar");
             if (!masterEnabled() || paused) return;
             wokeAt = SystemClock.elapsedRealtime();
             log("screen on");
@@ -483,7 +520,7 @@ public final class Guard extends AccessibilityService {
         } catch (Exception unavailable) {
             Log.w(ProductIdentity.LOG_TAG, "Receptor de pacotes indisponível", unavailable);
         }
-        startHomeWatcher();
+        reconcileHome("conexão do Guard");
         if (Build.VERSION.SDK_INT == 28 && "AFTSSS".equals(Build.MODEL) && !controlRegistered) {
             try {
                 registerReceiverCompat(sessionReceiver, new IntentFilter(CONTROL),
