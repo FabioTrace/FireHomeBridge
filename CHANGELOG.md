@@ -1,5 +1,10 @@
 # Histórico de versões
 
+## 4.0.20 · código 63 · candidata
+
+- AFTSSS com API 28 e Projectivy como destino ativo pode delegar o HOME a um controlador de teste iniciado via ADB. O Guard interrompe os próprios pedidos durante a sessão. Ao encerrar o processo do controlador, a morte do Binder reativa a leitura normal conforme as preferências.
+- O APK sozinho continua usando o caminho anterior. A sessão não é persistida. O controlador externo depende de ADB autorizado e não integra o APK.
+
 ## 4.0.19 · código 62 · candidata
 
 - HOME no Fire OS 7: remove a tentativa de `moveTaskToFront`. No AFTSSS, o retorno da chamada não trouxe o Projectivy ao primeiro plano; o Guard esperou a confirmação da Amazon e recorreu ao alarme, com intervalos de tela preta observados na captura física.

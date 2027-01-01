@@ -3476,6 +3476,7 @@ public final class ManagerActivity extends Activity {
     }
 
     private String watcherState(SharedPreferences controls) {
+        if (Guard.controllerActive()) return "HOME via ADB ativo · leitor em espera";
         if (Build.VERSION.SDK_INT < 28) return "Não aplicável";
         if (!BridgeState.homeEnabled(this)) return "Pausado";
         if (!controls.getBoolean(HomeLogcatWatcher.KEY_WATCH_ENABLED, true)) return "Desativado";

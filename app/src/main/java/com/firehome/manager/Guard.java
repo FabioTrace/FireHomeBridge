@@ -16,6 +16,9 @@ import android.database.ContentObserver;
 import android.provider.Settings;
 import android.os.Build;
 import android.os.Handler;
+import android.os.IBinder;
+import android.os.Bundle;
+import android.os.ResultReceiver;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.util.Log;
@@ -91,6 +94,62 @@ public final class Guard extends AccessibilityService {
     private boolean homeWatchReceiverRegistered;
     private boolean closeDialogsReceiverRegistered;
     private boolean packageReceiverRegistered;
+    private static final String CONTROL = "com.firehome.manager.action.ADB_HOME_SESSION";
+    private boolean controlRegistered;
+    private volatile IBinder control;
+    private IBinder.DeathRecipient controlDeath;
+    private ResultReceiver controlReply;
+
+    // A diagnostic controller may take over HOME only for its own lifetime.
+    // No persisted switch. Keep accessibility and the RAM preferences intact.
+    private final BroadcastReceiver sessionReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (running != Guard.this || intent == null || !CONTROL.equals(intent.getAction())
+                    || !getPackageName().equals(intent.getPackage()) || paused || !masterEnabled()) return;
+            LauncherCatalog.Target target = resolveTarget();
+            if (target == null || !LauncherCatalog.DEFAULT_PACKAGE.equals(target.packageName)
+                    || !LauncherCatalog.DEFAULT_ACTIVITY.equals(target.activityClass)) return;
+            try {
+                Bundle extras = intent.getExtras();
+                if (extras == null) return;
+                IBinder token = extras.getBinder("session");
+                ResultReceiver reply = extras.getParcelable("reply");
+                if (token == null || reply == null) return;
+                IBinder.DeathRecipient died = () -> handler.post(() -> {
+                    if (running == Guard.this && control == token) releaseControl(true);
+                });
+                token.linkToDeath(died, 0);
+                control = token;
+                controlDeath = died;
+                controlReply = reply;
+                resetHomeMechanism();
+                HomeLogcatWatcher.stop();
+                Bundle result = new Bundle();
+                result.putBinder("guard", new android.os.Binder());
+                reply.send(1, result);
+                log("HOME por controlador ADB conectado");
+            } catch (android.os.RemoteException | RuntimeException failure) {
+                releaseControl(true);
+            }
+        }
+    };
+
+    static boolean controllerActive() {
+        Guard current = running;
+        return current != null && current.control != null;
+    }
+
+    private void releaseControl(boolean resume) {
+        IBinder old = control;
+        if (old == null) return;
+        control = null;
+        try { old.unlinkToDeath(controlDeath, 0); } catch (RuntimeException ignored) { }
+        try { controlReply.send(0, null); } catch (RuntimeException ignored) { }
+        controlReply = null;
+        controlDeath = null;
+        log("controlador ADB desconectado");
+        if (resume && !paused && masterEnabled()) startHomeWatcher(true);
+    }
 
     private final BroadcastReceiver packageChangeReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -147,11 +206,13 @@ public final class Guard extends AccessibilityService {
             if (intent == null) return;
             String action = intent.getAction();
             if (ACTION_TARGET_CHANGED.equals(action)) {
+                releaseControl(true);
                 resetHomeMechanism();
                 invalidateTargetCache();
                 if (masterEnabled() && !paused) warmupLaunchPendingIntent();
                 log("target launcher updated; cache refreshed");
             } else if ("com.firehome.manager.action.RESTART_GUARD".equals(action)) {
+                releaseControl(false);
                 if (!masterEnabled()) {
                     paused = true;
                     HomeLogcatWatcher.stop();
@@ -169,6 +230,7 @@ public final class Guard extends AccessibilityService {
                 warmupLaunchPendingIntent();
                 startHomeWatcher(true);
             } else if ("com.firehome.manager.action.PAUSE_GUARD".equals(action)) {
+                releaseControl(false);
                 paused = true;
                 resetHomeMechanism();
                 HomeLogcatWatcher.stop();
@@ -176,6 +238,7 @@ public final class Guard extends AccessibilityService {
                 applyAlarmTuningState();
                 log("mecanismo pausado pelo gerenciador");
             } else if ("com.firehome.manager.action.RESUME_GUARD".equals(action)) {
+                releaseControl(false);
                 if (!masterEnabled()) {
                     paused = true;
                     resetHomeMechanism();
@@ -253,7 +316,7 @@ public final class Guard extends AccessibilityService {
     }
 
     private boolean masterEnabled() {
-        return BridgeState.homeEnabled(this);
+        return control == null && BridgeState.homeEnabled(this);
     }
 
     private void startHomeWatcher() { startHomeWatcher(false); }
@@ -332,6 +395,7 @@ public final class Guard extends AccessibilityService {
             return;
         }
         paused = !enabled;
+        current.releaseControl(false);
         current.resetHomeMechanism();
         if (!enabled) {
             HomeLogcatWatcher.stop();
@@ -350,6 +414,7 @@ public final class Guard extends AccessibilityService {
     static void pause() {
         paused = true;
         Guard current = running;
+        if (current != null) current.releaseControl(false);
         if (current != null) current.resetHomeMechanism();
         Keeper.pause();
     }
@@ -419,6 +484,15 @@ public final class Guard extends AccessibilityService {
             Log.w(ProductIdentity.LOG_TAG, "Receptor de pacotes indisponível", unavailable);
         }
         startHomeWatcher();
+        if (Build.VERSION.SDK_INT == 28 && "AFTSSS".equals(Build.MODEL) && !controlRegistered) {
+            try {
+                registerReceiverCompat(sessionReceiver, new IntentFilter(CONTROL),
+                        android.Manifest.permission.DUMP, true);
+                controlRegistered = true;
+            } catch (Exception unavailable) {
+                Log.w(ProductIdentity.LOG_TAG, "Sessão ADB indisponível");
+            }
+        }
         try {
             registerReceiverCompat(screenOn, new IntentFilter(Intent.ACTION_SCREEN_ON), null, true);
         } catch (Throwable t) {
@@ -506,6 +580,11 @@ public final class Guard extends AccessibilityService {
     }
 
     @Override public void onDestroy() {
+        if (controlRegistered) {
+            try { unregisterReceiver(sessionReceiver); } catch (RuntimeException ignored) { }
+            controlRegistered = false;
+        }
+        releaseControl(false);
         if (observingAlarm) {
             observingAlarm = false;
             try { getContentResolver().unregisterContentObserver(alarmObserver); }

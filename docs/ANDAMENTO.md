@@ -1,5 +1,11 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.20 · código 63
+
+No AFTSSS PS7718/5828, um controlador temporário pelo shell ADB recusou os pedidos HOME da Amazon antes da troca de atividade. Com o Guard isolado e 82 solicitações físicas observadas no ActivityManager, nenhuma retomada da Amazon. Houve uma troca com outro app e um trecho escuro nessa troca. A prova inicial foi executada fora do APK.
+
+A integração opcional aceita uma sessão por vez no Guard conectado, somente no AFTSSS API 28 com o Projectivy como alvo. Requer remetente com permissão DUMP, pacote explícito e token Binder vivo. O processo externo deve aguardar confirmação antes de atuar, encerrar ao perder o vínculo com o Guard e soltar o controlador ao sair. O Guard volta ao mecanismo habitual quando o processo externo morre. Após reiniciar, o APK não obtém a identidade do shell. O controlador exige nova ativação pelo ADB. Não há mudança na lista de acessibilidade nem publicação de release.
+
 ## Candidata 4.0.19 · código 62
 
 A captura no AFTSSS (Fire OS 7/API 28) mostrou que a tentativa `moveTaskToFront` da 4.0.18 podia retornar sem retomar o Projectivy. O Guard então esperava nova evidência da Amazon e recorria ao alarme; a gravação registrou intervalos pretos durante HOME repetido. Esta candidata remove esse caminho e volta a usar o alarme limitado no API 28. Código congelado até a comparação física da candidata; nenhuma release será publicada sem autorização.
