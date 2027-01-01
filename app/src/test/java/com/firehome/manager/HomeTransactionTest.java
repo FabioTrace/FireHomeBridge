@@ -7,6 +7,23 @@ import static com.firehome.manager.HomeTransaction.Top.*;
 /** Synthetic event orderings. No assumption that a window identifies a physical press. */
 public final class HomeTransactionTest {
     public static void main(String[] args) {
+        HomeTransaction passive = new HomeTransaction();
+        assert passive.candidateDelay(150, false) == 120;
+        assert passive.request(1000, 50000, EARLY, true, false);
+        assert passive.candidateDelay(50, false) == 70;
+        assert passive.candidateDelay(150, false) == 0;
+        assert passive.candidateDelay(150, true) == 120;
+        assert arrived().candidateDelay(150, false) == 120;
+
+        HomeTransaction selected = arrived();
+        assert selected.check(OTHER, 3200, 52200, 50200) == LEAVE;
+        assert !selected.currentLog(3300, 50199, 3300, 52300);
+        assert !selected.currentLog(3300, 50200, 3300, 52300);
+        assert selected.currentLog(1500, 50201, 3300, 52300);
+        assert selected.currentLog(3300, 50199, 3300, 55300); // clock changed
+        assert selected.signals().contains("escolha 2)");
+        selected.reset();
+        assert selected.currentLog(3300, 50199, 3300, 52300);
         // A trailing window, then either a new press or independent foreground evidence.
         HomeTransaction first = arrived();
         assert !first.start(1200, 50200, WINDOW, false);

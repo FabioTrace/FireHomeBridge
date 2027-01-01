@@ -58,6 +58,8 @@ final class HomeLogcatWatcher {
         synchronized (SESSION) { stopReaderLocked(); }
     }
 
+    static boolean observing() { return SESSION.running(); }
+
     static String diagnostics() { return SESSION.summary(); }
 
     static void delivered(Intent intent, long readAt, long now) {
@@ -124,7 +126,7 @@ final class HomeLogcatWatcher {
                     signal.putExtra("caller_uid", entry.callerUid);
                     signal.putExtra("component", entry.component);
                     if (!SESSION.current(token)) break;
-                    app.sendBroadcast(signal, INTERNAL_PERMISSION);
+                    if (!Guard.postReaderSignal(signal)) app.sendBroadcast(signal, INTERNAL_PERMISSION);
                     SESSION.update(token, "HOME antecipado detectado");
                     Log.i(TAG, "homewatch: HOME antecipado validado; writerUid=" + entry.writerUid
                             + " callerUid=" + entry.callerUid + " component=" + entry.component);

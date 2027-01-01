@@ -15,14 +15,22 @@ final class HomeTransaction {
     private boolean pending;
     private int checks;
     private long acceptedAt;
+    private long navigationAt = -1L;
     private long choiceAt = -1L;
     private long sinceWall;
-    private int coalesced, passive, navigationStops;
+    private int coalesced, passive, navigationStops, beforeChoice;
     private long choiceWall = -1L;
     private int late, invalid, expired, replaced, left, interrupted, unavailable;
     private int completed, unknown, cancelled, recoveries, recovered, limited;
     private boolean recovery;
     private boolean confirmed;
+
+    // Count queue time only for a concrete HOME during passive observation.
+    // Keep the full usage-history grace for package-only signals and retries.
+    long candidateDelay(long age, boolean requiresUsage) {
+        if (requiresUsage || pending || !checking() || confirmed || age < 0L) return 120L;
+        return Math.max(0L, 120L - age);
+    }
 
     boolean confirmed() { return confirmed; }
     boolean pending() { return pending; }
@@ -48,6 +56,7 @@ final class HomeTransaction {
         }
         if (choiceWall > 0 && emitted > 0 && emitted <= choiceWall
                 && Math.abs((wall - choiceWall) - (now - choiceAt)) < 1000L) {
+            beforeChoice++;
             late++;
             return false;
         }
@@ -100,6 +109,7 @@ final class HomeTransaction {
         checks = quiet ? 1 : 0;
         recovery = kind == SignalKind.RECOVERY;
         if (recovery) recoveries++;
+        navigationAt = -1L;
         acceptedAt = now;
         sinceWall = wall;
         return true;
@@ -127,9 +137,20 @@ final class HomeTransaction {
     }
 
     Check check(Top top, long now) {
+        return check(top, now, -1L, -1L);
+    }
+
+    Check check(Top top, long now, long wall, long foregroundWall) {
         if (!checking()) return Check.IGNORE;
         if (top == Top.OTHER) {
-            leave(now);
+            // UsageEvents may report the choice seconds later. Anchor both clocks
+            // to the event so a newer HOME during the query remains eligible.
+            long age = wall - foregroundWall;
+            if (foregroundWall > 0L && age >= 0L && age <= now) {
+                leave(now - age, foregroundWall);
+            } else {
+                leave(now);
+            }
             return Check.LEAVE;
         }
         if (top == Top.AMAZON_HOME) {
@@ -146,6 +167,7 @@ final class HomeTransaction {
     void leave(long now) { leave(now, -1L); }
 
     void leave(long now, long wall) {
+        navigationAt = -1L;
         choiceAt = now;
         choiceWall = wall;
         if (pending) left++;
@@ -156,7 +178,15 @@ final class HomeTransaction {
         if (!busy()) return false;
         navigationStops++;
         leave(now, wall);
+        navigationAt = now;
         return true;
+    }
+
+    // A late accessibility window alone must not undo confirmed navigation.
+    // A new accepted input clears this fence in begin().
+    boolean protectNavigation(long now) {
+        return navigationAt >= 0L && now >= navigationAt
+                && now - navigationAt < HomeRequestGate.EARLY_WINDOW_TRAILING_SUPPRESSION_MS;
     }
 
     void expire() {
@@ -179,11 +209,12 @@ final class HomeTransaction {
     void reset() {
         interrupt();
         gate.reset();
-        choiceAt = choiceWall = -1L;
+        navigationAt = choiceAt = choiceWall = -1L;
     }
 
     String signals() {
-        return gate.summary() + " · atrasados " + late + " · inválidos " + invalid
+        return gate.summary() + " · atrasados " + late
+                + " (log anterior ou simultâneo à escolha " + beforeChoice + ") · inválidos " + invalid
                 + " · sem destino " + unavailable + " · agrupados " + coalesced
                 + " · apenas observação " + passive + " · navegação " + navigationStops;
     }

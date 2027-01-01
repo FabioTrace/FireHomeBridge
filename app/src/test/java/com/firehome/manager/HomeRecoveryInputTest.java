@@ -5,6 +5,50 @@ import static com.firehome.manager.HomeRequestGate.SignalKind.*;
 
 public final class HomeRecoveryInputTest {
     public static void main(String[] args) {
+        String route = "com.amazon.tv.launcher/.ui.HomeActivity_vNext";
+        assert HomeInputRecovery.systemHome(28, 1000, route, 50001, 50010, 50000);
+        assert !HomeInputRecovery.systemHome(28, 1000, route, 50000, 50010, 50000);
+        assert !HomeInputRecovery.systemHome(28, 1000, route, 50001, 50352, 0);
+        assert !HomeInputRecovery.systemHome(28, 1000, route, 50001, 50000, 0);
+        assert !HomeInputRecovery.systemHome(28, 2000, route, 50001, 50010, 0);
+        assert !HomeInputRecovery.systemHome(29, 1000, route, 50001, 50010, 0);
+        assert !HomeInputRecovery.systemHome(28, 1000, route + "Settings", 50001, 50010, 0);
+        // AFTSSS: Amazon resumed at +83. Another system HOME arrived while
+        // Projectivy was still cached as visible. Delivery lag was 88 ms.
+        long base = 1798780352706L;
+        HomeTransaction passive = new HomeTransaction();
+        assert passive.request(1141, base + 141, EARLY, true, false);
+        assert passive.checking() && !passive.pending();
+        HomeLogParser.Entry event = HomeLogParser.parse("1798780353.077 1000 535 635 I ActivityManager: "
+                + "START u0 {act=android.intent.action.MAIN cat=[android.intent.category.HOME] "
+                + "flg=0x10200000 cmp=" + route + " (has extras)} from uid 1000");
+        assert HomeLogParser.isAmazonHomeStart(event);
+        long emitted = Math.round(event.epochSeconds * 1000);
+        boolean fast = HomeInputRecovery.systemHome(28, event.callerUid, event.component,
+                emitted, base + 459, base - 1);
+        assert fast && passive.request(1459, base + 459, EARLY, !fast, false);
+        assert passive.pending();
+        assert passive.arrived(base + 682);
+        // Third signal was delivered only after arrival.
+        assert !HomeInputRecovery.systemHome(28, 1000, route, base + 497, base + 1140, base + 682);
+        HomeTransaction burst = new HomeTransaction();
+        assert burst.request(1000, 50000, EARLY, false, false);
+        assert !burst.request(1090, 50090, EARLY, false, false);
+        assert burst.arrived(50100);
+        assert burst.request(1400, 50400, EARLY, false, false);
+        assert burst.pending();
+        assert burst.arrived(50500);
+        assert burst.navigating(2000, 51000);
+        assert burst.protectNavigation(2723);
+        assert !burst.protectNavigation(3500);
+        assert burst.request(3501, 52501, EARLY, false, false);
+        assert burst.arrived(52600);
+        assert burst.navigating(3700, 52700);
+        assert burst.protectNavigation(3800);
+        assert burst.request(3800, 52800, EARLY, false, false);
+        assert !burst.protectNavigation(3801);
+        burst.reset();
+        assert !burst.protectNavigation(3802);
         HomeForegroundMemo memo = new HomeForegroundMemo();
         assert !memo.checkClock(50000, 1000);
         assert memo.record(LAUNCHER, 50000);

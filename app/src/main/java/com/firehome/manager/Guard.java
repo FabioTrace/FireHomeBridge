@@ -116,6 +116,16 @@ public final class Guard extends AccessibilityService {
         }
     };
 
+    // The reader runs in this process. Use the same validation on the main
+    // thread without waiting in the system broadcast queue.
+    static boolean postReaderSignal(Intent signal) {
+        Guard service = running;
+        return service != null && service.handler.post(() -> {
+            if (running == service && service.homeWatchReceiverRegistered && !paused)
+                service.homeWatchReceiver.onReceive(service, signal);
+        });
+    }
+
     private final BroadcastReceiver homeWatchReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
@@ -190,7 +200,9 @@ public final class Guard extends AccessibilityService {
                     return;
                 }
                 log("received early logcat signal; delivery=" + (now - signalElapsed) + "ms");
-                requestHome("logcat", false, emitted);
+                boolean systemHome = HomeInputRecovery.systemHome(Build.VERSION.SDK_INT, callerUid,
+                        component, emitted, System.currentTimeMillis(), lastTargetWall);
+                requestHome("logcat", false, emitted, systemHome);
             }
         }
     };
@@ -658,10 +670,11 @@ public final class Guard extends AccessibilityService {
         }
         candidateAmazonUptime = eventAt;
         candidateAmazonWall = System.currentTimeMillis() - age;
-        candidateRequiresUsage = requiresUsage;
+        candidateRequiresUsage = requiresUsage || (targetFront && HomeLogcatWatcher.observing()
+                && home.protectNavigation(now) && RamGuardian.hasUsageAccess(this));
         if (!amazonCandidatePending) {
             amazonCandidatePending = true;
-            handler.postDelayed(amazonCheck, 120L);
+            handler.postDelayed(amazonCheck, home.candidateDelay(age, requiresUsage));
         }
     }
 
@@ -712,6 +725,11 @@ public final class Guard extends AccessibilityService {
     }
 
     private void requestHome(String source, boolean availabilityChecked, long signalWall) {
+        requestHome(source, availabilityChecked, signalWall, false);
+    }
+
+    private void requestHome(String source, boolean availabilityChecked, long signalWall,
+                             boolean systemHome) {
         if (paused || !masterEnabled() || launchPolicy == null) return;
         if (!availabilityChecked && !targetAvailable()) {
             home.noTarget();
@@ -729,7 +747,7 @@ public final class Guard extends AccessibilityService {
         boolean stalled = lastOutcome == Outcome.UNCERTAIN
                 || (!keyPath && launchPolicy.delay(now) < 0L);
         if (home.pending() && HomeInputRecovery.replace(stamped, physical,
-                foreground.amazon(), foreground.launcherSince(home.sinceWall()), stalled,
+                foreground.amazon() || systemHome, foreground.launcherSince(home.sinceWall()), stalled,
                 retryEvidence.newInput(signalWall, now, System.currentTimeMillis()))) {
             interruptHome();
             log("fresh HOME replaced stalled transaction: " + source);
@@ -737,7 +755,7 @@ public final class Guard extends AccessibilityService {
         HomeRequestGate.SignalKind kind = "settle".equals(source) ? HomeRequestGate.SignalKind.RECOVERY
                 : "confirmed-window".equals(source) ? HomeRequestGate.SignalKind.CONFIRMED_WINDOW
                 : "window".equals(source) ? HomeRequestGate.SignalKind.WINDOW : HomeRequestGate.SignalKind.EARLY;
-        if (!home.request(now, System.currentTimeMillis(), kind, targetFront, physical)) {
+        if (!home.request(now, System.currentTimeMillis(), kind, targetFront && !systemHome, physical)) {
             // On Fire OS a real HOME may appear only in logcat/dialog events.
             // Reconsider a stalled request without restarting it from the signal alone.
             if (home.pending() && lastOutcome == Outcome.UNCERTAIN
@@ -769,7 +787,7 @@ public final class Guard extends AccessibilityService {
         lastOutcome = Outcome.WAITING;
         handler.postDelayed(expire, HomeTransaction.EXPIRY_MS);
         launchPolicy.request(now);
-        log("HOME requested by " + source);
+        log("HOME requested by " + source + (systemHome ? " (system HOME)" : ""));
         pump(now);
     }
 
@@ -1149,7 +1167,8 @@ public final class Guard extends AccessibilityService {
         if (top != HomeTransaction.Top.UNKNOWN && !foreground.record(top, lastForegroundEvidenceWall))
             top = HomeTransaction.Top.UNKNOWN;
         log("settle foreground=" + top);
-        switch (home.check(top, SystemClock.elapsedRealtime())) {
+        switch (home.check(top, SystemClock.elapsedRealtime(),
+                System.currentTimeMillis(), lastForegroundEvidenceWall)) {
             case AGAIN:
                 handler.postDelayed(settleCheck, SETTLE_RECHECK_MS);
                 break;
