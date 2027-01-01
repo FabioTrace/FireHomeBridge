@@ -115,6 +115,12 @@ final class HomeTransaction {
         return true;
     }
 
+    // Compare emission times, not delivery times. A prior resume cannot
+    // acknowledge the next HOME, even when the main thread is busy.
+    boolean acceptsResume(long emitted, long wall) {
+        return pending && emitted > sinceWall && emitted <= wall && wall - emitted <= 1000L;
+    }
+
     boolean overdue(long now) {
         return pending && now - acceptedAt >= EXPIRY_MS;
     }

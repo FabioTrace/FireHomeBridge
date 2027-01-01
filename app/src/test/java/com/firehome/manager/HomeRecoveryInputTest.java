@@ -41,6 +41,23 @@ public final class HomeRecoveryInputTest {
         assert !delayed.requireAmazonEvidence(2500);
         assert delayed.request(2610, 51610, EARLY, false, false);
         assert !delayed.requireAmazonEvidence(2620);
+        // AFTSSS: target resumed at +130 ms, another Amazon START at +164 ms.
+        String resume = "1798782179.039 1000 535 624 I am_resume_activity: "
+                + "[0,255,49,com.spocky.projengmenu/.ui.home.MainActivity]";
+        assert HomeLogParser.projectivyResumed(HomeLogParser.parse(resume));
+        assert !HomeLogParser.projectivyResumed(HomeLogParser.parse(resume.replace(" 1000 ", " 2000 ")));
+        assert !HomeLogParser.projectivyResumed(HomeLogParser.parse(resume.replace("MainActivity", "Settings")));
+        assert !HomeLogParser.projectivyResumed(HomeLogParser.parse(resume.replace("[0,", "[1,")));
+        HomeTransaction rapid = new HomeTransaction();
+        assert rapid.request(1000, 50000, EARLY, false, false);
+        assert !rapid.acceptsResume(49999, 50130);
+        assert !rapid.acceptsResume(50130, 51200);
+        assert rapid.acceptsResume(50130, 50200);
+        assert rapid.arrived(50200);
+        assert !rapid.acceptsResume(50130, 50210);
+        assert rapid.currentLog(1275, 50164, 1275, 50275);
+        assert rapid.request(1275, 50275, EARLY, false, false);
+        assert !rapid.acceptsResume(50130, 50276);
         HomeTransaction burst = new HomeTransaction();
         assert burst.request(1000, 50000, EARLY, false, false);
         assert !burst.request(1090, 50090, EARLY, false, false);

@@ -48,6 +48,15 @@ final class HomeLogParser {
 
     private HomeLogParser() { }
 
+    // API 28 event buffer. This acknowledges a dispatch, never creates one.
+    static boolean projectivyResumed(Entry entry) {
+        if (entry == null || entry.writerUid != SYSTEM_UID
+                || !"am_resume_activity".equals(entry.tag)) return false;
+        String[] fields = entry.message.split(",", 4);
+        return fields.length == 4 && "[0".equals(fields[0])
+                && "com.spocky.projengmenu/.ui.home.MainActivity]".equals(fields[3]);
+    }
+
     static Entry parse(String line) {
         if (line == null) return null;
         Matcher header = HEADER.matcher(line.trim());

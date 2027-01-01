@@ -58,6 +58,8 @@ final class HomeLogcatWatcher {
         synchronized (SESSION) { stopReaderLocked(); }
     }
 
+    static boolean currentReader(long token) { return SESSION.current(token); }
+
     static boolean observing() { return SESSION.running(); }
 
     static String diagnostics() { return SESSION.summary(); }
@@ -91,6 +93,10 @@ final class HomeLogcatWatcher {
                 ProcessBuilder pb = new ProcessBuilder("logcat", "-b", "system", "-v", "threadtime",
                         "-v", "epoch", "-v", "uid", "-T", "1",
                         "ActivityManager:I", "ActivityTaskManager:I", "*:S");
+                if (android.os.Build.VERSION.SDK_INT == 28) {
+                    pb.command().addAll(3, java.util.Arrays.asList("-b", "events"));
+                    pb.command().add(pb.command().size() - 1, "am_resume_activity:I");
+                }
                 long firstLineFloor = System.currentTimeMillis();
                 child = pb.redirectErrorStream(true).start();
                 synchronized (SESSION) {
@@ -105,6 +111,11 @@ final class HomeLogcatWatcher {
                     HomeLogParser.Entry entry = HomeLogParser.parse(line);
                     long floor = firstLineFloor;
                     firstLineFloor = 0L;
+                    if (HomeLogParser.projectivyResumed(entry)) {
+                        if (ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor))
+                            Guard.postProjectivyResume(token, Math.round(entry.epochSeconds * 1000.0));
+                        continue;
+                    }
                     if (!HomeLogParser.isAmazonHomeStart(entry) || isSettingsOnlyCaller(app, entry.callerUid)) continue;
                     if (!ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor)) {
                         SESSION.dropped(token, false);

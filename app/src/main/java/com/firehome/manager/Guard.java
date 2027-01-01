@@ -126,6 +126,22 @@ public final class Guard extends AccessibilityService {
         });
     }
 
+    static void postProjectivyResume(long token, long emitted) {
+        Guard service = running;
+        if (service == null) return;
+        service.handler.post(() -> {
+            if (running != service || paused || !HomeLogcatWatcher.currentReader(token)
+                    || !service.home.acceptsResume(emitted, System.currentTimeMillis())
+                    || !service.masterEnabled()) return;
+            LauncherCatalog.Target target = service.resolveTarget();
+            if (target == null || !LauncherCatalog.DEFAULT_PACKAGE.equals(target.packageName)
+                    || !LauncherCatalog.DEFAULT_ACTIVITY.equals(target.activityClass)) return;
+            HomeEvidence.Destination observed = service.destination(target.packageName);
+            if (isLauncher(observed) && service.foreground.record(HomeTransaction.Top.LAUNCHER, emitted))
+                service.onTargetLauncherVisible("activity-resume", observed);
+        });
+    }
+
     private final BroadcastReceiver homeWatchReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
             if (intent == null) return;
