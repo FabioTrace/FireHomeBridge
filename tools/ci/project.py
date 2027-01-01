@@ -83,6 +83,17 @@ def check_manifest():
             'Internal messages must remain signature protected')
     for xml in (MAIN / 'res').rglob('*.xml'):
         ElementTree.parse(xml)
+    # A single source artwork is used for both launcher icon and header.
+    for name, digest in (
+        ('fire_home_manager_icon.webp', '2a337f47f847522f074568ef5a99370d482b54ab87d699020a4271ffa0711a53'),
+        ('fire_home_manager_banner.webp', '183dff8faae5a960cf361be9509346d0d903b476526aa2c3dbdc97a5989eff34'),
+    ):
+        asset = MAIN / 'res' / 'drawable-nodpi' / name
+        require(hashlib.sha256(asset.read_bytes()).hexdigest() == digest, 'Unexpected artwork: ' + name)
+        require(not (MAIN / 'res' / 'drawable' / (asset.stem + '.xml')).exists(), 'Old artwork still present: ' + name)
+    require(app.get(ANDROID+'icon') == '@drawable/fire_home_manager_icon'
+            and app.get(ANDROID+'roundIcon') == '@drawable/fire_home_manager_icon'
+            and app.get(ANDROID+'banner') == '@drawable/fire_home_manager_banner', 'Brand resources inconsistent')
 
 
 if __name__ == '__main__':

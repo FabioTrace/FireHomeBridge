@@ -720,8 +720,7 @@ public final class ManagerActivity extends Activity {
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setOrientation(LinearLayout.HORIZONTAL);
         ImageView brandIcon = new ImageView(this);
-        try { brandIcon.setImageDrawable(getPackageManager().getApplicationIcon(getPackageName())); }
-        catch (Exception ignored) { brandIcon.setImageResource(android.R.drawable.ic_menu_view); }
+        brandIcon.setImageResource(R.drawable.fire_home_manager_icon);
         brandIcon.setScaleType(ImageView.ScaleType.FIT_CENTER);
         int iconSize = dp(portrait ? 38 : 44);
         LinearLayout.LayoutParams brandIconLp = new LinearLayout.LayoutParams(iconSize, iconSize);

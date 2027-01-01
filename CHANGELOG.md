@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 4.0.12 · código 55 · candidata
+
+- Identidade visual: imagem fornecida pelo usuário no ícone do app, ícone redondo, cabeçalho, banner 16:9 e ícone colorido da notificação. A barra de status usa uma silhueta monocromática compatível com Android.
+- Recursos WebP compactos, 192 × 192 e 320 × 180. Removidos os desenhos anteriores do ícone e do banner.
+- HOME, RAM, navegação, atualizador, permissões e assinatura mantidos.
+
 ## 4.0.11 · código 54 · candidata
 
 - HOME: restaura as flags da atividade, o token de alarme e os eventos de acessibilidade da 4.0.6; elimina consultas de uso na chegada de sinais antecipados e confirmações por foco. Mantém rejeição de eventos atrasados e recuperação independente quando existe um novo sinal válido sobre a Amazon. Sem promessa de eliminar o rollback sem validação no aparelho.

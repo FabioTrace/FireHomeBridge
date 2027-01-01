@@ -9,6 +9,7 @@ import android.app.usage.UsageEvents;
 import android.app.usage.UsageStatsManager;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.os.Handler;
 import android.os.HandlerThread;
@@ -114,7 +115,8 @@ public final class Keeper extends Service {
             builder = new Notification.Builder(this);
         }
         return builder
-                .setSmallIcon(android.R.drawable.ic_menu_view)
+                .setSmallIcon(R.drawable.fire_home_manager_notification)
+                .setLargeIcon(BitmapFactory.decodeResource(getResources(), R.drawable.fire_home_manager_icon))
                 .setContentTitle(ProductIdentity.NAME)
                 .setContentText("Proteção do botão HOME")
                 .setCategory(Notification.CATEGORY_SERVICE)
