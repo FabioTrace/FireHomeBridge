@@ -836,6 +836,15 @@ public final class Guard extends AccessibilityService {
             return;
         }
         if (candidateRequiresUsage && (top != HomeTransaction.Top.AMAZON_HOME || !newer)) return;
+        // Without usage access a late Amazon window can arrive well after
+        // Projectivy resumed. Only trust a positive resume from this request.
+        // A new HOME start or any other resume invalidates that observation.
+        if (Build.VERSION.SDK_INT == 28 && top == HomeTransaction.Top.UNKNOWN && targetFront
+                && home.requireAmazonEvidence(SystemClock.elapsedRealtime())
+                && HomeLogcatWatcher.projectivyAfter(home.resumeFloor(), System.currentTimeMillis())) {
+            log("ignored trailing Amazon window after Projectivy resume");
+            return;
+        }
         long evidenceWall = top == HomeTransaction.Top.AMAZON_HOME && newer
                 ? lastForegroundEvidenceWall : candidateAmazonWall;
         if (!this.foreground.record(HomeTransaction.Top.AMAZON_HOME, evidenceWall)) return;

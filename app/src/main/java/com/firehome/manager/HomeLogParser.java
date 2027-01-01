@@ -51,14 +51,27 @@ final class HomeLogParser {
     // Keep no package history. Any other resumed activity clears the hint.
     static final class ResumeHint {
         private long amazonWall = -1L;
-        synchronized void observe(Entry entry) {
-            if (entry == null || entry.writerUid != SYSTEM_UID || !"am_resume_activity".equals(entry.tag)) return;
+        private long projectivyWall = -1L;
+
+        // Invalidate the previous arrival even if the new START is coalesced.
+        synchronized void homeStarted() { projectivyWall = -1L; }
+
+        synchronized boolean observe(Entry entry) {
+            if (entry == null || entry.writerUid != SYSTEM_UID || !"am_resume_activity".equals(entry.tag)) return false;
             String[] fields = entry.message.split(",", 4);
             boolean amazon = fields.length == 4 && "[0".equals(fields[0])
                     && ("com.amazon.tv.launcher/.ui.HomeActivity_vNext]".equals(fields[3])
                     || "com.amazon.tv.launcher/.ui.HomeActivity]".equals(fields[3]));
             long emitted = Math.round(entry.epochSeconds * 1000.0);
             amazonWall = amazon ? emitted : -1L;
+            boolean projectivy = projectivyResumed(entry);
+            projectivyWall = projectivy ? emitted : -1L;
+            return projectivy;
+        }
+
+        synchronized boolean projectivyAfter(long since, long wall) {
+            return since > 0L && projectivyWall > since && wall >= projectivyWall
+                    && wall - projectivyWall <= HomeRequestGate.EARLY_WINDOW_TRAILING_SUPPRESSION_MS;
         }
 
         synchronized boolean amazonAfter(long since, long wall) {

@@ -37,6 +37,11 @@ final class HomeLogcatWatcher {
         return hint != null && SESSION.running() && hint.amazonAfter(since, wall);
     }
 
+    static boolean projectivyAfter(long since, long wall) {
+        HomeLogParser.ResumeHint hint = resumeHint;
+        return hint != null && SESSION.running() && hint.projectivyAfter(since, wall);
+    }
+
     private HomeLogcatWatcher() { }
 
     static boolean canRead(Context context) {
@@ -133,12 +138,12 @@ final class HomeLogcatWatcher {
                         return;
                     }
                     if (resume) {
-                        hint.observe(entry);
-                        if (!HomeLogParser.projectivyResumed(entry)) continue;
+                        if (!hint.observe(entry)) continue;
                         if (ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor))
                             Guard.postProjectivyResume(token, Math.round(entry.epochSeconds * 1000.0));
                         continue;
                     }
+                    hint.homeStarted();
                     if (isSettingsOnlyCaller(app, entry.callerUid)) continue;
                     if (!ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor)) {
                         SESSION.dropped(token, false);

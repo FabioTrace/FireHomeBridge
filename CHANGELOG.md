@@ -1,5 +1,9 @@
 # Histórico de versões
 
+## 4.0.22 · código 65 · candidata
+
+- No Fire OS 7, o Guard evita abrir o Projectivy novamente quando uma janela atrasada da Amazon chega sem confirmação do histórico de uso. A proteção exige a retomada do Projectivy no mesmo acionamento. Outro pedido de HOME ou a retomada de outra atividade invalida essa evidência.
+
 ## 4.0.21 · código 64 · candidata
 
 - O Guard confere acessos ao conectar, despertar, abrir o gerenciador e reassumir o HOME. Se a leitura de logs voltar a ser permitida, reabre o leitor habilitado sem reiniciar a TV. Preserva a pausa e a sessão de HOME direto.

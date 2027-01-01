@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.22 · código 65
+
+No AFTSSS, a 4.0.21 reabriu o leitor ao despertar após a devolução de READ_LOGS. Na queda do controlador, o Guard reassumiu o HOME. Com o controlador desligado e GET_USAGE_STATS negado, 2 de 4 acionamentos isolados produziram dois intents para o Projectivy. O segundo chegou 583 e 636 ms após o pedido de HOME, sem outra retomada da Amazon. Com acesso ao uso houve uma entrega por tecla nos 4 testes. A 4.0.22 usa a retomada do Projectivy na transação em curso para filtrar essa janela tardia quando o histórico não determina o primeiro plano.
+
 ## Candidata 4.0.21 · código 64
 
 Na 4.0.20 do AFTSSS, revogar READ_LOGS não encerrou o fluxo já aberto. Após parar o leitor e tentar retomá-lo sem a permissão, o HOME funcionou pela janela de acessibilidade. A devolução de READ_LOGS seguida de suspensão e retomada não restaurou o leitor. A 4.0.21 reavalia os acessos por evento, sem consulta periódica, sem conceder permissões e sem alterar preferências ao despertar. Acessibilidade desativada ou permissão revogada ainda exige ação externa. O controlador ADB permanece opcional.

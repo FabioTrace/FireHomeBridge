@@ -68,8 +68,24 @@ public final class HomeRecoveryInputTest {
         assert !hint.amazonAfter(1798782361030L, 1798782362661L);
         hint.observe(HomeLogParser.parse(resume.replace("2179.039", "2361.210")));
         assert !hint.amazonAfter(1798782361030L, 1798782361482L);
+        // AFTSSS with GET_USAGE_STATS off: late HOME accessibility callback
+        // after a completed Projectivy resume, without another system START.
+        assert hint.projectivyAfter(1798782361030L, 1798782361610L);
+        assert !hint.projectivyAfter(-1L, 1798782361610L);
+        assert !hint.projectivyAfter(1798782361210L, 1798782361610L);
+        assert !hint.projectivyAfter(1798782361030L, 1798782361209L);
+        assert !hint.projectivyAfter(1798782361030L, 1798782362711L);
         hint.observe(HomeLogParser.parse(amazon.replace(" 1000 ", " 2000 ")));
         assert !hint.amazonAfter(1798782361030L, 1798782361482L);
+        assert hint.projectivyAfter(1798782361030L, 1798782361482L);
+        hint.homeStarted();
+        assert !hint.projectivyAfter(1798782361030L, 1798782361482L);
+        assert hint.observe(HomeLogParser.parse(resume.replace("2179.039", "2361.210")));
+        assert !hint.observe(HomeLogParser.parse(amazon.replace("2361.160", "2361.230")));
+        assert !hint.projectivyAfter(1798782361030L, 1798782361482L);
+        assert hint.amazonAfter(1798782361030L, 1798782361482L);
+        hint.homeStarted();
+        assert hint.amazonAfter(1798782361030L, 1798782361482L);
         hint.observe(HomeLogParser.parse(amazon));
         hint.observe(HomeLogParser.parse(resume.replace("2179.039", "2361.240").replace("MainActivity", "Other")));
         assert !hint.amazonAfter(1798782361030L, 1798782361482L);
