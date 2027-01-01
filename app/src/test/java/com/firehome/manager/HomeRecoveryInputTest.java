@@ -73,6 +73,15 @@ public final class HomeRecoveryInputTest {
         hint.observe(HomeLogParser.parse(amazon));
         hint.observe(HomeLogParser.parse(resume.replace("2179.039", "2361.240").replace("MainActivity", "Other")));
         assert !hint.amazonAfter(1798782361030L, 1798782361482L);
+        HomeTransaction lateWindow = new HomeTransaction();
+        assert lateWindow.request(1000, 1798782360934L, EARLY, false, false);
+        assert lateWindow.resumeFloor() < 0;
+        hint.observe(HomeLogParser.parse(amazon));
+        assert lateWindow.arrived(1798782361243L);
+        assert !hint.amazonAfter(lateWindow.sinceWall(), 1798782361704L);
+        assert hint.amazonAfter(lateWindow.resumeFloor(), 1798782361704L);
+        assert lateWindow.navigating(1900, 1798782361834L);
+        assert lateWindow.resumeFloor() < 0;
         HomeTransaction burst = new HomeTransaction();
         assert burst.request(1000, 50000, EARLY, false, false);
         assert !burst.request(1090, 50090, EARLY, false, false);

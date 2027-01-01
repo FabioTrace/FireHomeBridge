@@ -1186,7 +1186,7 @@ public final class Guard extends AccessibilityService {
         // Amazon resume. Only fill a missing usage result, never override a
         // known app. Retain the normal bounded settle recovery budget.
         if (top == HomeTransaction.Top.UNKNOWN && home.confirmed()
-                && HomeLogcatWatcher.amazonAfter(home.sinceWall(), System.currentTimeMillis())) {
+                && HomeLogcatWatcher.amazonAfter(home.resumeFloor(), System.currentTimeMillis())) {
             top = HomeTransaction.Top.AMAZON_HOME;
             log("settle recovered Amazon from activity-resume");
         }

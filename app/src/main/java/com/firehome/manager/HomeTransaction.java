@@ -18,6 +18,7 @@ final class HomeTransaction {
     private long navigationAt = -1L;
     private long choiceAt = -1L;
     private long sinceWall;
+    private long requestWall = -1L;
     private int coalesced, passive, navigationStops, beforeChoice;
     private long choiceWall = -1L;
     private int late, invalid, expired, replaced, left, interrupted, unavailable;
@@ -37,6 +38,9 @@ final class HomeTransaction {
     boolean checking() { return checks > 0; }
     boolean busy() { return pending || checking(); }
     long sinceWall() { return sinceWall; }
+    // A late window acknowledgement advances sinceWall, but must not
+    // erase an ordered system resume from this same request.
+    long resumeFloor() { return checking() && confirmed ? requestWall : -1L; }
 
     // readAt is elapsedRealtime from the reader, never an estimate of physical key time.
     boolean currentReading(long readAt) {
@@ -111,6 +115,7 @@ final class HomeTransaction {
         if (recovery) recoveries++;
         navigationAt = -1L;
         acceptedAt = now;
+        requestWall = wall;
         sinceWall = wall;
         return true;
     }
