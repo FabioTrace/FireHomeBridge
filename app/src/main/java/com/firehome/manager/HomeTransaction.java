@@ -184,6 +184,13 @@ final class HomeTransaction {
 
     // A late accessibility window alone must not undo confirmed navigation.
     // A new accepted input clears this fence in begin().
+    // A delayed Amazon accessibility callback can follow an already confirmed
+    // arrival even before the first DPAD event. Require independent evidence
+    // during the same early HOME, but never after a new passive request.
+    boolean requireAmazonEvidence(long now) {
+        return protectNavigation(now) || (confirmed && checking() && trailingWindow(now));
+    }
+
     boolean protectNavigation(long now) {
         return navigationAt >= 0L && now >= navigationAt
                 && now - navigationAt < HomeRequestGate.EARLY_WINDOW_TRAILING_SUPPRESSION_MS;

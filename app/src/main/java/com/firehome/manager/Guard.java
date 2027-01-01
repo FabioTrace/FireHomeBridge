@@ -671,10 +671,10 @@ public final class Guard extends AccessibilityService {
         candidateAmazonUptime = eventAt;
         candidateAmazonWall = System.currentTimeMillis() - age;
         candidateRequiresUsage = requiresUsage || (targetFront && HomeLogcatWatcher.observing()
-                && home.protectNavigation(now) && RamGuardian.hasUsageAccess(this));
+                && home.requireAmazonEvidence(now) && RamGuardian.hasUsageAccess(this));
         if (!amazonCandidatePending) {
             amazonCandidatePending = true;
-            handler.postDelayed(amazonCheck, home.candidateDelay(age, requiresUsage));
+            handler.postDelayed(amazonCheck, home.candidateDelay(age, candidateRequiresUsage));
         }
     }
 

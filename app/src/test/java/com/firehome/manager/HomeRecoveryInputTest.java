@@ -31,6 +31,16 @@ public final class HomeRecoveryInputTest {
         assert passive.arrived(base + 682);
         // Third signal was delivered only after arrival.
         assert !HomeInputRecovery.systemHome(28, 1000, route, base + 497, base + 1140, base + 682);
+        HomeTransaction delayed = new HomeTransaction();
+        assert delayed.request(1000, 50000, EARLY, false, false);
+        assert !delayed.requireAmazonEvidence(1100);
+        assert delayed.arrived(50140);
+        assert delayed.requireAmazonEvidence(1594);
+        assert delayed.check(UNKNOWN, 1922) == HomeTransaction.Check.AGAIN;
+        assert delayed.requireAmazonEvidence(2412);
+        assert !delayed.requireAmazonEvidence(2500);
+        assert delayed.request(2610, 51610, EARLY, false, false);
+        assert !delayed.requireAmazonEvidence(2620);
         HomeTransaction burst = new HomeTransaction();
         assert burst.request(1000, 50000, EARLY, false, false);
         assert !burst.request(1090, 50090, EARLY, false, false);
