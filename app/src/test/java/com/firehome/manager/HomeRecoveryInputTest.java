@@ -58,6 +58,21 @@ public final class HomeRecoveryInputTest {
         assert rapid.currentLog(1275, 50164, 1275, 50275);
         assert rapid.request(1275, 50275, EARLY, false, false);
         assert !rapid.acceptsResume(50130, 50276);
+        HomeLogParser.ResumeHint hint = new HomeLogParser.ResumeHint();
+        String amazon = resume.replace("com.spocky.projengmenu/.ui.home.MainActivity",
+                "com.amazon.tv.launcher/.ui.HomeActivity_vNext").replace("2179.039", "2361.160");
+        hint.observe(HomeLogParser.parse(amazon));
+        assert hint.amazonAfter(1798782361030L, 1798782361482L);
+        assert !hint.amazonAfter(1798782361160L, 1798782361482L);
+        assert !hint.amazonAfter(1798782361030L, 1798782361159L);
+        assert !hint.amazonAfter(1798782361030L, 1798782362661L);
+        hint.observe(HomeLogParser.parse(resume.replace("2179.039", "2361.210")));
+        assert !hint.amazonAfter(1798782361030L, 1798782361482L);
+        hint.observe(HomeLogParser.parse(amazon.replace(" 1000 ", " 2000 ")));
+        assert !hint.amazonAfter(1798782361030L, 1798782361482L);
+        hint.observe(HomeLogParser.parse(amazon));
+        hint.observe(HomeLogParser.parse(resume.replace("2179.039", "2361.240").replace("MainActivity", "Other")));
+        assert !hint.amazonAfter(1798782361030L, 1798782361482L);
         HomeTransaction burst = new HomeTransaction();
         assert burst.request(1000, 50000, EARLY, false, false);
         assert !burst.request(1090, 50090, EARLY, false, false);

@@ -1182,6 +1182,14 @@ public final class Guard extends AccessibilityService {
         HomeTransaction.Top top = observeTop(observed);
         if (top != HomeTransaction.Top.UNKNOWN && !foreground.record(top, lastForegroundEvidenceWall))
             top = HomeTransaction.Top.UNKNOWN;
+        // Accessibility can report Projectivy immediately before a later
+        // Amazon resume. Only fill a missing usage result, never override a
+        // known app. Retain the normal bounded settle recovery budget.
+        if (top == HomeTransaction.Top.UNKNOWN && home.confirmed()
+                && HomeLogcatWatcher.amazonAfter(home.sinceWall(), System.currentTimeMillis())) {
+            top = HomeTransaction.Top.AMAZON_HOME;
+            log("settle recovered Amazon from activity-resume");
+        }
         log("settle foreground=" + top);
         switch (home.check(top, SystemClock.elapsedRealtime(),
                 System.currentTimeMillis(), lastForegroundEvidenceWall)) {

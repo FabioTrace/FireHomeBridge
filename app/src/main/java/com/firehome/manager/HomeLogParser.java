@@ -48,6 +48,23 @@ final class HomeLogParser {
 
     private HomeLogParser() { }
 
+    // Keep no package history. Any other resumed activity clears the hint.
+    static final class ResumeHint {
+        private long amazonWall = -1L;
+        synchronized void observe(Entry entry) {
+            if (entry == null || entry.writerUid != SYSTEM_UID || !"am_resume_activity".equals(entry.tag)) return;
+            String[] fields = entry.message.split(",", 4);
+            boolean amazon = fields.length == 4 && "[0".equals(fields[0])
+                    && ("com.amazon.tv.launcher/.ui.HomeActivity_vNext]".equals(fields[3])
+                    || "com.amazon.tv.launcher/.ui.HomeActivity]".equals(fields[3]));
+            amazonWall = amazon ? Math.round(entry.epochSeconds * 1000.0) : -1L;
+        }
+
+        synchronized boolean amazonAfter(long since, long wall) {
+            return since > 0L && amazonWall > since && wall >= amazonWall && wall - amazonWall <= 1500L;
+        }
+    }
+
     // API 28 event buffer. This acknowledges a dispatch, never creates one.
     static boolean projectivyResumed(Entry entry) {
         if (entry == null || entry.writerUid != SYSTEM_UID

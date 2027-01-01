@@ -30,6 +30,12 @@ final class HomeLogcatWatcher {
     private static final ReaderSession SESSION = new ReaderSession();
     private static volatile Process process;
     private static volatile Thread reader;
+    private static volatile HomeLogParser.ResumeHint resumeHint;
+
+    static boolean amazonAfter(long since, long wall) {
+        HomeLogParser.ResumeHint hint = resumeHint;
+        return hint != null && SESSION.running() && hint.amazonAfter(since, wall);
+    }
 
     private HomeLogcatWatcher() { }
 
@@ -76,6 +82,7 @@ final class HomeLogcatWatcher {
 
     private static void stopReaderLocked() {
         SESSION.stop("Desativado");
+        resumeHint = null;
         Process currentProcess = process;
         process = null;
         try { if (currentProcess != null) currentProcess.destroy(); } catch (Throwable ignored) { }
@@ -98,10 +105,12 @@ final class HomeLogcatWatcher {
                     pb.command().add(pb.command().size() - 1, "am_resume_activity:I");
                 }
                 long firstLineFloor = System.currentTimeMillis();
+                HomeLogParser.ResumeHint hint = new HomeLogParser.ResumeHint();
                 child = pb.redirectErrorStream(true).start();
                 synchronized (SESSION) {
                     if (!SESSION.current(token)) break;
                     process = child;
+                    resumeHint = hint;
                     SESSION.update(token, "Leitor iniciado · aguardando sinal HOME");
                 }
                 BufferedReader in = new BufferedReader(new InputStreamReader(child.getInputStream(), "UTF-8"));
@@ -111,6 +120,7 @@ final class HomeLogcatWatcher {
                     HomeLogParser.Entry entry = HomeLogParser.parse(line);
                     long floor = firstLineFloor;
                     firstLineFloor = 0L;
+                    hint.observe(entry);
                     if (HomeLogParser.projectivyResumed(entry)) {
                         if (ReaderSession.timely(entry.epochSeconds, System.currentTimeMillis(), floor))
                             Guard.postProjectivyResume(token, Math.round(entry.epochSeconds * 1000.0));
