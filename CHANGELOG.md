@@ -1,5 +1,11 @@
 # Histórico de versões
 
+## 4.0.19 · código 62 · candidata
+
+- HOME no Fire OS 7: remove a tentativa de `moveTaskToFront`. No AFTSSS, o retorno da chamada não trouxe o Projectivy ao primeiro plano; o Guard esperou a confirmação da Amazon e recorreu ao alarme, com intervalos de tela preta observados na captura física.
+- Remove `REORDER_TASKS` e o cache de taskId introduzidos na 4.0.18. Mantém a confirmação por retomada de Activity, a política limitada de alarme e as demais proteções contra sinais atrasados.
+- Correção candidata; a repetição com controle remoto nesta versão ainda precisa ser validada.
+
 ## 4.0.12 · código 55 · candidata
 
 - Identidade visual: imagem fornecida pelo usuário no ícone do app, ícone redondo, cabeçalho, banner 16:9 e ícone colorido da notificação. A barra de status usa uma silhueta monocromática compatível com Android.

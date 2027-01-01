@@ -87,7 +87,6 @@ public final class Guard extends AccessibilityService {
     private PendingIntent launchPendingIntent;
     private String cachedPendingKey;
     private boolean keyHomeHandled;
-    private boolean preferTask;
     private boolean retriesEnabled;
     private boolean homeWatchReceiverRegistered;
     private boolean closeDialogsReceiverRegistered;
@@ -803,7 +802,6 @@ public final class Guard extends AccessibilityService {
         timingStart = now;
         lastOutcome = Outcome.WAITING;
         handler.postDelayed(expire, HomeTransaction.EXPIRY_MS);
-        preferTask = systemHome && Build.VERSION.SDK_INT == 28;
         launchPolicy.request(now);
         log("HOME requested by " + source + (systemHome ? " (system HOME)" : ""));
         pump(now);
@@ -866,10 +864,7 @@ public final class Guard extends AccessibilityService {
         retryEvidence.attempted(SystemClock.elapsedRealtime(), System.currentTimeMillis());
         boolean launched;
         String path;
-        if (preferTask && launchPolicy.getAttempts() == 1 && bringProjectivyTask(target)) {
-            launched = true;
-            path = "task";
-        } else if (Build.VERSION.SDK_INT >= 29 && tryDirectLaunch(target)) {
+        if (Build.VERSION.SDK_INT >= 29 && tryDirectLaunch(target)) {
             cancelAlarm();
             launched = true;
             path = "direct";
@@ -962,23 +957,6 @@ public final class Guard extends AccessibilityService {
         handler.removeCallbacks(retry);
         handler.removeCallbacks(keyVerify);
         if (launchPolicy != null) launchPolicy.cancel();
-    }
-
-    private boolean bringProjectivyTask(LauncherCatalog.Target target) {
-        if (!LauncherCatalog.DEFAULT_PACKAGE.equals(target.packageName)
-                || !LauncherCatalog.DEFAULT_ACTIVITY.equals(target.activityClass)) return false;
-        int task = HomeLogcatWatcher.recentProjectivy(System.currentTimeMillis());
-        if (task <= 0) return false;
-        try {
-            android.app.ActivityManager manager = getSystemService(android.app.ActivityManager.class);
-            if (manager == null) return false;
-            manager.moveTaskToFront(task, 0, ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle());
-            // A void return is not confirmation. Keep the existing bounded verification.
-            return true;
-        } catch (RuntimeException failure) {
-            log("task unavailable: " + failure.getClass().getSimpleName());
-            return false;
-        }
     }
 
     private boolean tryDirectLaunch(LauncherCatalog.Target target) {

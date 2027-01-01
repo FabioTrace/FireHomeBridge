@@ -51,12 +51,6 @@ final class HomeLogParser {
     // Keep no package history. Any other resumed activity clears the hint.
     static final class ResumeHint {
         private long amazonWall = -1L;
-        private int taskId = -1;
-        private long taskWall = -1L;
-
-        synchronized int recentProjectivy(long wall) {
-            return taskWall > 0 && wall >= taskWall && wall - taskWall <= 60000L ? taskId : -1;
-        }
         synchronized void observe(Entry entry) {
             if (entry == null || entry.writerUid != SYSTEM_UID || !"am_resume_activity".equals(entry.tag)) return;
             String[] fields = entry.message.split(",", 4);
@@ -65,17 +59,6 @@ final class HomeLogParser {
                     || "com.amazon.tv.launcher/.ui.HomeActivity]".equals(fields[3]));
             long emitted = Math.round(entry.epochSeconds * 1000.0);
             amazonWall = amazon ? emitted : -1L;
-            // Retain only across the short transition from Projectivy to Fire OS HOME.
-            if (!amazon) {
-                taskId = -1;
-                taskWall = -1L;
-                if (projectivyResumed(entry)) {
-                    try {
-                        int id = Integer.parseInt(fields[2]);
-                        if (id > 0) { taskId = id; taskWall = emitted; }
-                    } catch (NumberFormatException ignored) { }
-                }
-            }
         }
 
         synchronized boolean amazonAfter(long since, long wall) {

@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.19 · código 62
+
+A captura no AFTSSS (Fire OS 7/API 28) mostrou que a tentativa `moveTaskToFront` da 4.0.18 podia retornar sem retomar o Projectivy. O Guard então esperava nova evidência da Amazon e recorria ao alarme; a gravação registrou intervalos pretos durante HOME repetido. Esta candidata remove esse caminho e volta a usar o alarme limitado no API 28. Código congelado até a comparação física da candidata; nenhuma release será publicada sem autorização.
+
 ## Candidata 4.0.12 · código 55
 
 Substituição exclusiva da identidade visual pela imagem fornecida pelo usuário. Mantidos o banner 16:9, o layout, o motor HOME, a política de RAM e a atualização interna da 4.0.11. O Android exige ícone pequeno monocromático nas notificações; a notificação colorida usa a mesma imagem do aplicativo. Conferir aparência e cache de ícones no aparelho.

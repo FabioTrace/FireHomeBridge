@@ -32,11 +32,6 @@ final class HomeLogcatWatcher {
     private static volatile Thread reader;
     private static volatile HomeLogParser.ResumeHint resumeHint;
 
-    static int recentProjectivy(long wall) {
-        HomeLogParser.ResumeHint hint = resumeHint;
-        return hint != null && SESSION.running() ? hint.recentProjectivy(wall) : -1;
-    }
-
     static boolean amazonAfter(long since, long wall) {
         HomeLogParser.ResumeHint hint = resumeHint;
         return hint != null && SESSION.running() && hint.amazonAfter(since, wall);
