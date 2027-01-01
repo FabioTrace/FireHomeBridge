@@ -1,5 +1,9 @@
 # Andamento do Fire Home Bridge
 
+## Candidata 4.0.12 · código 55
+
+Substituição exclusiva da identidade visual pela imagem fornecida pelo usuário. Mantidos o banner 16:9, o layout, o motor HOME, a política de RAM e a atualização interna da 4.0.11. O Android exige ícone pequeno monocromático nas notificações; a notificação colorida usa a mesma imagem do aplicativo. Conferir aparência e cache de ícones no aparelho.
+
 ## Candidata 4.0.11 · código 54
 
 Consolidação dos requisitos das 4.0.0–4.0.10. A 4.0.4 abriu o Projectivy diretamente após habilitar acessibilidade; rollback persistiu. A 4.0.6 também apresentou HOME repetido parando na Amazon; a 4.0.7 acrescentou mudanças de flags, token, foco e consulta de uso, posteriormente relatadas como regressão. A candidata restaura os componentes de abertura da 4.0.6 sem descartar a confirmação de primeiro plano ordenada. A 4.0.10 não alterou HOME/RAM; restaurado o visual da 4.0.9, preservando aviso de atualização e catálogo. A falha real de atualização ainda não foi isolada no aparelho; preservada a validação de certificado e acrescentada sessão de instalação com resultado explícito e alternativa de instalação. Não há confirmação física de eliminação do glitch ou de ganho de RAM.
